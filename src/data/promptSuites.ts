@@ -1,3 +1,5 @@
+import type { WebSearchMode } from '../types/benchmark';
+
 export type PersonaCategory = 'engineering' | 'daily' | 'devops';
 
 export interface SystemPersona {
@@ -10,13 +12,14 @@ export interface SystemPersona {
 
 export interface PromptSuiteItem {
   id: string;
-  suite: 'systems-reasoning' | 'html-games' | 'classic-benchmarks';
+  suite: 'systems-reasoning' | 'html-games' | 'classic-benchmarks' | 'web-search';
   suiteLabel: string;
   index: number;
   title: string;
   category: string;
   prompt: string;
   recommendedSystemPrompt?: string;
+  recommendedWebSearch?: WebSearchMode;
 }
 
 export const SYSTEM_PERSONAS: SystemPersona[] = [
@@ -379,5 +382,62 @@ export const PROMPT_SUITES: PromptSuiteItem[] = [
     category: 'Architecture',
     prompt:
       'Compare Server-Sent Events (SSE), WebSockets, and WebTransport for streaming LLM tokens to 50,000 concurrent browser clients behind Cloudflare/Nginx. Summarize multiplexing, proxy buffering pitfalls, reconnection ergonomics, and memory overhead in a concise markdown table.',
+  },
+
+  // Internet & Web Search Presets (5)
+  {
+    id: 'ws-01',
+    suite: 'web-search',
+    suiteLabel: 'Internet & Web Search',
+    index: 1,
+    title: 'Live News Briefing',
+    category: 'Live News',
+    recommendedWebSearch: 'auto',
+    prompt:
+      'Use live web search to summarize the top 5 breaking global technology and financial news developments from the past 24–48 hours. For each item, include the exact publication date/time, primary source name, core verified facts across outlets, and direct source links.',
+  },
+  {
+    id: 'ws-02',
+    suite: 'web-search',
+    suiteLabel: 'Internet & Web Search',
+    index: 2,
+    title: 'Real-Time Fact Verification',
+    category: 'Fact Verification',
+    recommendedWebSearch: 'auto',
+    prompt:
+      'Verify the current official status of these three claims using live web search: (1) the current US Federal Funds target rate range, (2) the latest finalized ECMAScript edition year, and (3) which IETF RFC standardizes HTTP/3. For each claim, output Verdict (True/False/Outdated), Current Verified Fact, and Official Source Link.',
+  },
+  {
+    id: 'ws-03',
+    suite: 'web-search',
+    suiteLabel: 'Internet & Web Search',
+    index: 3,
+    title: 'Tech Release Tracking',
+    category: 'Tech Releases',
+    recommendedWebSearch: 'auto',
+    prompt:
+      'Search official release notes and changelogs for the latest stable releases of Rust, Node.js LTS, React, and PostgreSQL as of today. Return a compact table with Latest Version, Release Date, Headline Features / Breaking Changes, and Official Release URL.',
+  },
+  {
+    id: 'ws-04',
+    suite: 'web-search',
+    suiteLabel: 'Internet & Web Search',
+    index: 4,
+    title: 'Market & Pricing Comparison',
+    category: 'Market Comparison',
+    recommendedWebSearch: 'auto',
+    prompt:
+      'Compare current public API token pricing ($ per 1M input/output tokens), maximum context window, and built-in web search pricing/availability across OpenAI, Anthropic, and Google Gemini flagship and fast/mini tiers using live vendor pricing pages. Cite each pricing page URL and date checked.',
+  },
+  {
+    id: 'ws-05',
+    suite: 'web-search',
+    suiteLabel: 'Internet & Web Search',
+    index: 5,
+    title: 'Multi-Source Citation Synthesis',
+    category: 'Citation Synthesis',
+    recommendedWebSearch: 'auto',
+    prompt:
+      'Research recent production benchmarks and release notes comparing vLLM, SGLang, and llama.cpp via live web search. Synthesize a neutral technical brief with inline numbered citations [1], [2], explicitly highlight any conflicting throughput claims or hardware/batch-size methodology differences, and finish with a dated References section.',
   },
 ];

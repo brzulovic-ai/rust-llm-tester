@@ -884,10 +884,20 @@ export default function App() {
               setSuiteName(undefined);
             }}
             selectedSuiteName={suiteName}
-            onSelectSuitePrompt={(pText, title, sLabel) => {
+            onSelectSuitePrompt={(pText, title, sLabel, recWebSearch) => {
               setPrompt(pText);
               setRunTitle(title);
               setSuiteName(sLabel);
+              if (recWebSearch && (executionConfig.webSearch ?? 'none') === 'none') {
+                setExecutionConfig((prev) => ({
+                  ...prev,
+                  webSearch: recWebSearch,
+                  activeParams: {
+                    ...(prev.activeParams ?? {}),
+                    webSearch: true,
+                  },
+                }));
+              }
               setMobileSidebarOpen(false);
             }}
             onOpenChatFromPrompt={openChatFromPrompt}

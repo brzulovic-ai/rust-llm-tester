@@ -239,7 +239,7 @@ fn draw_prompt_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
     let suite_list = List::new(items).block(
         Block::default()
             .borders(Borders::ALL)
-            .title(" Prompt Test Suites (Systems & Reasoning + Classic + HTML + Tools/Search/MCP) ")
+            .title(" Prompt Test Suites (Systems + Classic + HTML + Internet & Search (5) + Tools/MCP) ")
             .border_style(Style::default().fg(if suites_focused { pal.accent } else { pal.muted }))
             .style(Style::default().bg(pal.surface).fg(pal.text)),
     );
@@ -783,12 +783,21 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
     ];
 
     for p in &app.config.providers {
+        let model_preview = if p.models.len() > 6 {
+            format!(
+                "{}, ... (+{} more)",
+                p.models[..6].join(", "),
+                p.models.len() - 6
+            )
+        } else {
+            p.models.join(", ")
+        };
         lines.push(Line::from(format!(
             "  • {} ({}) -> {} [{}]",
             p.name,
             p.base_url,
             p.key_status_label(),
-            p.models.join(", ")
+            model_preview
         )));
     }
 
@@ -805,6 +814,23 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
         ),
         Style::default().fg(pal.muted),
     )));
+
+    lines.push(Line::from(""));
+    let mask_tag = if app.curl_mask_secrets {
+        "Keys: Masked [K]"
+    } else {
+        "Keys: Revealed [K]"
+    };
+    lines.push(Line::from(Span::styled(
+        format!("Live cURL Preview ({}):", mask_tag),
+        Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+    )));
+    for curl_line in app.current_curl_preview(false).lines() {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", curl_line),
+            Style::default().fg(pal.text),
+        )));
+    }
 
     let settings_focused = app.config_focus == ConfigFocus::Settings;
     let settings_panel = Paragraph::new(lines)
@@ -889,28 +915,67 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
     app.layout_zones.config_providers_area = right_panes[0];
     app.layout_zones.config_providers_offset = providers_state.offset();
 
-    let filter_focused = app.config_focus == ConfigFocus::ModelFilter;
-    let filter_display = if filter_focused {
+    let filter_focused = app.config_focus == ConfigFocus::ModelFilter || app.adding_model;
+    let scope_badge = if app.model_scope_selected_provider {
+        app.config
+            .providers
+            .get(app.selected_provider_idx)
+            .map(|p| p.name.as_str())
+            .unwrap_or("Prov")
+    } else {
+        "All Prov"
+    };
+    let status_badge = app.model_status_filter.label();
+    let filter_display = if app.adding_model {
         Line::from(vec![
-            Span::styled("/ ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::styled("+ Add Model IDs > ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(app.add_model_input.as_str(), Style::default().fg(pal.text)),
+            Span::styled("_", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        ])
+    } else if filter_focused {
+        Line::from(vec![
+            Span::styled(
+                format!("[{} | {}] / ", status_badge, scope_badge),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(app.model_filter.as_str(), Style::default().fg(pal.text)),
             Span::styled("_", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
         ])
     } else if app.model_filter.is_empty() {
-        Line::from(Span::styled(
-            "Click or press '/' or 'f' (or Shift+Tab) to filter models...",
-            Style::default().fg(pal.muted),
-        ))
+        Line::from(vec![
+            Span::styled(
+                format!("[{} | {}] ", status_badge, scope_badge),
+                Style::default().fg(pal.accent),
+            ),
+            Span::styled(
+                "Type '/' multi-term filter · F: Status · O: Prov Scope · A: +Add Model",
+                Style::default().fg(pal.muted),
+            ),
+        ])
     } else {
         Line::from(vec![
-            Span::styled("/ ", Style::default().fg(pal.accent)),
+            Span::styled(
+                format!("[{} | {}] / ", status_badge, scope_badge),
+                Style::default().fg(pal.accent),
+            ),
             Span::styled(app.model_filter.as_str(), Style::default().fg(pal.text)),
         ])
+    };
+    let filter_title = if app.adding_model {
+        let pname = app
+            .config
+            .providers
+            .get(app.selected_provider_idx)
+            .map(|p| p.name.as_str())
+            .unwrap_or("Provider");
+        format!(" Add Model ID(s) to {} (comma-sep · Enter: Add · Esc: Cancel) ", pname)
+    } else {
+        " Model Catalog Filter (/: Search · F: Status · O: Prov Scope · A: +Add) ".to_string()
     };
     let filter_box = Paragraph::new(filter_display).block(
         Block::default()
             .borders(Borders::ALL)
-            .title(" Model Filter ")
+            .title(filter_title)
             .border_style(Style::default().fg(if filter_focused { pal.accent } else { pal.muted }))
             .style(Style::default().bg(pal.surface).fg(pal.text)),
     );
@@ -922,7 +987,7 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
     let total_targets = app.config.targets.len();
     let target_items: Vec<ListItem> = if filtered_indices.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
-            "  No models match current filter (press Esc to clear).",
+            "  No models match current filter (Esc clears query, F changes status, O changes scope).",
             Style::default().fg(pal.muted),
         )))]
     } else {
@@ -952,12 +1017,13 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
 
     let models_title = if app.model_filter.trim().is_empty() {
         format!(
-            " Target Models ({} total · Space: Toggle · u: Deselect · a: Select · g: Save Subgroup) ",
+            " Target Models ({}/{} shown · Space: Toggle · a: Select · u: Deselect · PgUp/Dn · g: Subgroup) ",
+            filtered_indices.len(),
             total_targets
         )
     } else {
         format!(
-            " Target Models ({}/{} matching \"{}\" · u: Deselect · g: Save Subgroup) ",
+            " Target Models ({}/{} matching \"{}\" · a: Select · u: Deselect · g: Subgroup) ",
             filtered_indices.len(),
             total_targets,
             app.model_filter.trim()
@@ -1418,10 +1484,14 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
     frame.render_widget(inspector, left_panes[2]);
     app.layout_zones.chat_inspector_area = left_panes[2];
 
-    // Right: Scrollable Chat Transcript + Composer
+    // Right: Scrollable Chat Transcript + Optional Live cURL Preview + Composer
     let right_panes = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(8), Constraint::Length(5)])
+        .constraints(if app.chat_show_curl {
+            vec![Constraint::Min(6), Constraint::Length(7), Constraint::Length(5)]
+        } else {
+            vec![Constraint::Min(8), Constraint::Length(5)]
+        })
         .split(cols[1]);
 
     let target_opt = app.active_chat_target().cloned();
@@ -1558,11 +1628,44 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
     frame.render_widget(transcript, right_panes[0]);
     app.layout_zones.chat_messages_area = right_panes[0];
 
+    let composer_rect = if app.chat_show_curl {
+        let curl_text = app.current_curl_preview(true);
+        let curl_lines: Vec<Line> = curl_text
+            .lines()
+            .map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(pal.text))))
+            .collect();
+        let curl_title = format!(
+            " Live cURL Preview (U: Hide · K: {} · Click: Toggle Keys) ",
+            if app.curl_mask_secrets {
+                "Keys Masked"
+            } else {
+                "Keys Shown"
+            }
+        );
+        let curl_box = Paragraph::new(curl_lines)
+            .wrap(Wrap { trim: false })
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(curl_title)
+                    .border_style(Style::default().fg(pal.muted))
+                    .style(Style::default().bg(pal.surface).fg(pal.text)),
+            );
+        frame.render_widget(curl_box, right_panes[1]);
+        app.layout_zones.chat_curl_area = right_panes[1];
+        right_panes[2]
+    } else {
+        app.layout_zones.chat_curl_area = Rect::default();
+        right_panes[1]
+    };
+
     let composer_focused = app.chat_focus == ChatFocus::Composer || app.chat_editing_composer;
     let composer_title = if app.chat_editing_composer {
         " Composer [TYPING] (Enter: Send · Shift+Enter: Newline · Esc: Exit) "
+    } else if app.chat_show_curl {
+        " Composer (i / Click to Type · r: Send · U: Hide cURL · c: Reset) "
     } else {
-        " Composer (i / Click to Type · r: Send / Resend · c: Reset) "
+        " Composer (i / Click to Type · r: Send · U: Show cURL · c: Reset) "
     };
     let composer_line = if app.chat_editing_composer {
         Line::from(vec![
@@ -1598,8 +1701,8 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
                 }))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         );
-    frame.render_widget(composer, right_panes[1]);
-    app.layout_zones.chat_composer_area = right_panes[1];
+    frame.render_widget(composer, composer_rect);
+    app.layout_zones.chat_composer_area = composer_rect;
 }
 
 fn draw_import_json_dialog(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette) {

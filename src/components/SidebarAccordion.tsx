@@ -8,12 +8,13 @@ import {
   FileText,
   Paperclip,
   Plus,
-  RefreshCw,
   Server,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { CurlPreviewPanel } from './CurlPreviewPanel';
+import { ModelCatalogManager } from './ModelCatalogManager';
 import { PING_PROBE_PROMPT, PROMPT_SUITES, SYSTEM_PERSONAS, type PersonaCategory } from '../data/promptSuites';
 import type {
   BenchmarkRunRecord,
@@ -44,7 +45,12 @@ interface SidebarAccordionProps {
   prompt: string;
   onPromptChange: (val: string) => void;
   selectedSuiteName?: string;
-  onSelectSuitePrompt: (promptText: string, title: string, suiteLabel: string) => void;
+  onSelectSuitePrompt: (
+    promptText: string,
+    title: string,
+    suiteLabel: string,
+    recommendedWebSearch?: WebSearchMode
+  ) => void;
   onOpenChatFromPrompt?: (promptOverride?: string, titleOverride?: string) => void;
   systemPrompt: SystemPromptConfig;
   onSystemPromptChange: (next: SystemPromptConfig) => void;
@@ -115,14 +121,13 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
     history: false,
   });
 
-  const [suiteTab, setSuiteTab] = useState<'systems-reasoning' | 'html-games' | 'classic-benchmarks'>(
-    'systems-reasoning'
-  );
+  const [suiteTab, setSuiteTab] = useState<
+    'systems-reasoning' | 'html-games' | 'classic-benchmarks' | 'web-search'
+  >('systems-reasoning');
   const [personaCategory, setPersonaCategory] = useState<'all' | PersonaCategory>('all');
   const [selectedProviderId, setSelectedProviderId] = useState<string>(
     () => providers[0]?.id ?? 'provider-gemini-builtin'
   );
-  const [newModelInput, setNewModelInput] = useState('');
   const [discoverStatus, setDiscoverStatus] = useState<string | null>(null);
   const [headerKeyInput, setHeaderKeyInput] = useState('');
   const [headerValInput, setHeaderValInput] = useState('');
@@ -142,31 +147,6 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
     onProvidersChange(
       providers.map((p) => (p.id === activeProvider.id ? { ...p, ...patch } : p))
     );
-  };
-
-  const handleAddTargetModel = (provider: ProviderEndpoint, modelName: string) => {
-    const clean = modelName.trim();
-    if (!clean) return;
-    const exists = targets.some(
-      (t) => t.providerId === provider.id && t.modelName === clean
-    );
-    if (!exists) {
-      onTargetsChange([
-        ...targets,
-        {
-          id: `target-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          providerId: provider.id,
-          providerName: provider.name,
-          providerKind: provider.kind,
-          modelName: clean,
-          enabled: true,
-        },
-      ]);
-    }
-    if (!provider.models.includes(clean)) {
-      updateActiveProvider({ models: [...provider.models, clean] });
-    }
-    setNewModelInput('');
   };
 
   const handleDiscoverModels = async () => {
@@ -530,7 +510,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
               </div>
 
               <div
-                className="grid grid-cols-3 gap-1 p-1 rounded-lg border"
+                className="grid grid-cols-2 gap-1 p-1 rounded-lg border"
                 style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
               >
                 <button
@@ -568,6 +548,19 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                 >
                   Classic (5)
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSuiteTab('web-search')}
+                  className="px-2 py-1 rounded text-[11px] font-medium cursor-pointer truncate"
+                  style={{
+                    backgroundColor:
+                      suiteTab === 'web-search' ? 'var(--bg-surface)' : 'transparent',
+                    color:
+                      suiteTab === 'web-search' ? 'var(--text-primary)' : 'var(--text-muted)',
+                  }}
+                >
+                  Internet &amp; Web Search (5)
+                </button>
               </div>
 
               <div
@@ -578,11 +571,23 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onSelectSuitePrompt(item.prompt, item.title, item.suiteLabel)}
+                    onClick={() =>
+                      onSelectSuitePrompt(
+                        item.prompt,
+                        item.title,
+                        item.suiteLabel,
+                        item.recommendedWebSearch
+                      )
+                    }
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        onSelectSuitePrompt(item.prompt, item.title, item.suiteLabel);
+                        onSelectSuitePrompt(
+                          item.prompt,
+                          item.title,
+                          item.suiteLabel,
+                          item.recommendedWebSearch
+                        );
                         onOpenChatFromPrompt?.(item.prompt, item.title);
                       }
                     }}
@@ -976,6 +981,17 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
               </label>
             </div>
 
+            <CurlPreviewPanel
+              targets={targets}
+              providers={providers}
+              prompt={prompt}
+              systemPrompt={systemPrompt}
+              executionConfig={executionConfig}
+              endpointFiles={endpointFiles}
+              title="Live cURL Preview"
+              maxHeightClass="max-h-44"
+            />
+
             {/* Endpoint File Handling & Management */}
             <div
               className="rounded-lg border p-3 space-y-2.5"
@@ -1213,59 +1229,16 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
               )}
             </div>
 
-            {/* Active Target Models */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                <span>Benchmark Target Models</span>
-                <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  {targets.filter((t) => t.enabled).length}/{targets.length} active
-                </span>
-              </div>
-
-              <div
-                className="rounded-lg border divide-y max-h-48 overflow-y-auto"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)' }}
-              >
-                {targets.map((target) => (
-                  <div
-                    key={target.id}
-                    className="px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <label className="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
-                      <input
-                        type="checkbox"
-                        checked={target.enabled}
-                        onChange={(e) =>
-                          onTargetsChange(
-                            targets.map((t) =>
-                              t.id === target.id ? { ...t, enabled: e.target.checked } : t
-                            )
-                          )
-                        }
-                      />
-                      <div className="min-w-0">
-                        <div className="font-mono truncate" style={{ color: 'var(--text-primary)' }}>
-                          {target.modelName}
-                        </div>
-                        <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                          {target.providerName}
-                        </div>
-                      </div>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => onTargetsChange(targets.filter((t) => t.id !== target.id))}
-                      aria-label={`Remove ${target.modelName}`}
-                      className="p-1 opacity-60 hover:opacity-100 cursor-pointer"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
+            {/* Filterable Model Catalog (800+ models) & Benchmark Target Models */}
+            <ModelCatalogManager
+              providers={providers}
+              activeProvider={activeProvider}
+              targets={targets}
+              onProvidersChange={onProvidersChange}
+              onTargetsChange={onTargetsChange}
+              onDiscoverModels={handleDiscoverModels}
+              discoverStatus={discoverStatus}
+            />
 
             {/* Provider Endpoint Editor */}
             <div
@@ -1434,80 +1407,11 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                           </div>
                         ))}
                       </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={handleDiscoverModels}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          <span>Discover Models</span>
-                        </button>
-                        {discoverStatus && (
-                          <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                            {discoverStatus}
-                          </span>
-                        )}
-                      </div>
                     </>
                   ) : (
                     <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Server-managed Gemini SSE adapter using environment credentials. Add models below to benchmark concurrently.
+                      Server-managed Gemini SSE adapter using environment credentials. Use Add Models &amp; Catalog above to add models concurrently.
                     </p>
-                  )}
-
-                  {/* Add model to active targets */}
-                  <div className="flex gap-1.5 pt-1">
-                    <input
-                      type="text"
-                      value={newModelInput}
-                      onChange={(e) => setNewModelInput(e.target.value)}
-                      placeholder="Add model ID (e.g. llama3.2:latest)"
-                      className="flex-1 px-2 py-1 rounded border font-mono text-[11px]"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleAddTargetModel(activeProvider, newModelInput)}
-                      className="px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor: 'var(--accent-primary)',
-                        color: 'var(--accent-contrast)',
-                      }}
-                    >
-                      Add Target
-                    </button>
-                  </div>
-
-                  {/* Quick model chips for provider */}
-                  {activeProvider.models.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {activeProvider.models.map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => handleAddTargetModel(activeProvider, m)}
-                          className="px-2 py-0.5 rounded border text-[11px] font-mono cursor-pointer hover:opacity-80"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          + {m}
-                        </button>
-                      ))}
-                    </div>
                   )}
                 </div>
               )}

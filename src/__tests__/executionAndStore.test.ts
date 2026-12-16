@@ -44,13 +44,22 @@ describe('Execution Engine, Suites & History Store', () => {
     vi.restoreAllMocks();
   });
 
-  it('includes all 18 Systems & Reasoning prompts, 4 HTML Games, and 5 Classic Benchmarks (with Ping)', () => {
+  it('includes all 18 Systems & Reasoning prompts, 4 HTML Games, 5 Classic Benchmarks (with Ping), and 5 Internet & Web Search presets', () => {
     const sr = PROMPT_SUITES.filter((p) => p.suite === 'systems-reasoning');
     const hg = PROMPT_SUITES.filter((p) => p.suite === 'html-games');
     const cb = PROMPT_SUITES.filter((p) => p.suite === 'classic-benchmarks');
+    const ws = PROMPT_SUITES.filter((p) => p.suite === 'web-search');
     expect(sr).toHaveLength(18);
     expect(hg).toHaveLength(4);
     expect(cb).toHaveLength(5);
+    expect(ws).toHaveLength(5);
+    expect(ws.map((p) => p.category)).toEqual([
+      'Live News',
+      'Fact Verification',
+      'Tech Releases',
+      'Market Comparison',
+      'Citation Synthesis',
+    ]);
     expect(SYSTEM_PERSONAS.map((p) => p.name)).toEqual([
       'Concise Expert',
       'Deep Analyst',

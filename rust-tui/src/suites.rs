@@ -283,6 +283,41 @@ pub const PROMPT_SUITES: &[PromptSuiteItem] = &[
         category: "Tools / Search / MCP",
         prompt: "For the request 'Check Berlin weather via web_search, inspect my MCP `calendar/list_events` for tomorrow afternoon, and propose two outdoor vs indoor meeting slots before calling `calendar/create_event`', output the initial parallel read-only tool/MCP call batch and explain the confirmation barrier before mutation.",
     },
+    PromptSuiteItem {
+        id: "ws-01",
+        suite: "Internet & Web Search (5)",
+        title: "01. Live News Briefing",
+        category: "Live News",
+        prompt: "Use live web search to summarize the top 5 breaking global technology and financial news developments from the past 24-48 hours. For each item, include the exact publication date/time, primary source name, core verified facts across outlets, and direct source links.",
+    },
+    PromptSuiteItem {
+        id: "ws-02",
+        suite: "Internet & Web Search (5)",
+        title: "02. Real-Time Fact Verification",
+        category: "Fact Verification",
+        prompt: "Verify the current official status of these three claims using live web search: (1) the current US Federal Funds target rate range, (2) the latest finalized ECMAScript edition year, and (3) which IETF RFC standardizes HTTP/3. For each claim, output Verdict (True/False/Outdated), Current Verified Fact, and Official Source Link.",
+    },
+    PromptSuiteItem {
+        id: "ws-03",
+        suite: "Internet & Web Search (5)",
+        title: "03. Tech Release Tracking",
+        category: "Tech Releases",
+        prompt: "Search official release notes and changelogs for the latest stable releases of Rust, Node.js LTS, React, and PostgreSQL as of today. Return a compact table with Latest Version, Release Date, Headline Features / Breaking Changes, and Official Release URL.",
+    },
+    PromptSuiteItem {
+        id: "ws-04",
+        suite: "Internet & Web Search (5)",
+        title: "04. Market & Pricing Comparison",
+        category: "Market Comparison",
+        prompt: "Compare current public API token pricing ($ per 1M input/output tokens), maximum context window, and built-in web search pricing/availability across OpenAI, Anthropic, and Google Gemini flagship and fast/mini tiers using live vendor pricing pages. Cite each pricing page URL and date checked.",
+    },
+    PromptSuiteItem {
+        id: "ws-05",
+        suite: "Internet & Web Search (5)",
+        title: "05. Multi-Source Citation Synthesis",
+        category: "Citation Synthesis",
+        prompt: "Research recent production benchmarks and release notes comparing vLLM, SGLang, and llama.cpp via live web search. Synthesize a neutral technical brief with inline numbered citations [1], [2], explicitly highlight any conflicting throughput claims or hardware/batch-size methodology differences, and finish with a dated References section.",
+    },
 ];
 
 pub fn lookup_persona(id: &str) -> Option<&'static SystemPersona> {
@@ -306,6 +341,13 @@ mod tests {
                 .filter(|s| s.suite == "Systems & Reasoning (18)")
                 .count(),
             18
+        );
+        assert_eq!(
+            PROMPT_SUITES
+                .iter()
+                .filter(|s| s.suite == "Internet & Web Search (5)")
+                .count(),
+            5
         );
         assert!(PROMPT_SUITES.iter().any(|s| s.suite == "Tools, Web Search & MCP" && s.category.contains("Tools")));
         assert!(PROMPT_SUITES.iter().any(|s| s.suite == "Tools, Web Search & MCP" && s.category.contains("Web Search")));

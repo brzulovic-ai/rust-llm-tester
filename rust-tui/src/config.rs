@@ -933,6 +933,62 @@ impl BenchConfig {
         (added_provider, added_targets)
     }
 
+    /// Adds comma-separated model IDs manually to a provider and ensures each
+    /// has an enabled `TargetConfig`, returning `(newly_added_targets, total_enabled)`.
+    pub fn add_manual_models(&mut self, provider_id: &str, raw_input: &str) -> (usize, usize) {
+        let model_ids: Vec<String> = raw_input
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if model_ids.is_empty() {
+            return (0, 0);
+        }
+
+        if let Some(provider) = self.providers.iter_mut().find(|p| p.id == provider_id) {
+            for model in &model_ids {
+                if !provider.models.iter().any(|m| m == model) {
+                    provider.models.push(model.clone());
+                }
+            }
+        } else {
+            return (0, 0);
+        }
+
+        let mut added_targets = 0usize;
+        let mut enabled_count = 0usize;
+        for model in &model_ids {
+            if let Some(existing) = self
+                .targets
+                .iter_mut()
+                .find(|t| t.provider_id == provider_id && t.model == *model)
+            {
+                if !existing.enabled {
+                    existing.enabled = true;
+                }
+                enabled_count += 1;
+            } else {
+                let mut candidate_id = sanitize_target_id(provider_id, model);
+                let mut suffix = 2usize;
+                while self.targets.iter().any(|t| t.id == candidate_id) {
+                    candidate_id = format!("{}-{}", sanitize_target_id(provider_id, model), suffix);
+                    suffix += 1;
+                }
+                self.targets.push(TargetConfig {
+                    id: candidate_id,
+                    provider_id: provider_id.to_string(),
+                    model: model.clone(),
+                    enabled: true,
+                    system_prompt_override: None,
+                });
+                added_targets += 1;
+                enabled_count += 1;
+            }
+        }
+
+        (added_targets, enabled_count)
+    }
+
     pub fn subgroup_target_counts(&self, subgroup_id: &str) -> (usize, usize) {
         let Some(sg) = self.subgroups.iter().find(|s| s.id == subgroup_id) else {
             return (0, 0);

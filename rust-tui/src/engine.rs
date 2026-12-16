@@ -969,6 +969,174 @@ pub fn build_endpoint_payload(
     body
 }
 
+pub fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn should_mask_header_key(header_key: &str) -> bool {
+    let lower = header_key.to_ascii_lowercase();
+    lower.contains("authorization")
+        || lower.contains("api-key")
+        || lower.contains("apikey")
+        || lower.contains("token")
+        || lower.contains("secret")
+}
+
+/// Generates an executable `curl` command reflecting the current endpoint type,
+/// target model, active send checkboxes, custom headers/params, web search, and history.
+pub fn build_curl_preview(
+    cfg: &BenchConfig,
+    target: &TargetConfig,
+    provider: &ProviderConfig,
+    prompt: &str,
+    history_messages: Option<&[ChatTurnMessage]>,
+    mask_secrets: bool,
+) -> String {
+    let sys_prompt = resolve_system_prompt(target, cfg);
+    let endpoint_type = cfg.execution.endpoint_type;
+    let act = &cfg.execution.active_params;
+    let use_stream = cfg.execution.stream && act.stream;
+    let matched_files = if act.endpoint_files {
+        cfg.matching_endpoint_files()
+    } else {
+        Vec::new()
+    };
+
+    let mut effective_prompt = prompt.to_string();
+    if matches!(
+        endpoint_type,
+        EndpointType::ChatCompletions | EndpointType::Responses | EndpointType::Embeddings
+    ) && !matched_files.is_empty()
+    {
+        let file_notes: Vec<String> = matched_files
+            .iter()
+            .map(|f| format!("[Attached File: {}]", f.path))
+            .collect();
+        if effective_prompt.trim().is_empty() {
+            effective_prompt = file_notes.join("\n\n");
+        } else {
+            effective_prompt = format!("{}\n\n{}", effective_prompt, file_notes.join("\n\n"));
+        }
+    }
+
+    let (messages, _) = build_chat_messages(
+        sys_prompt.as_deref(),
+        &effective_prompt,
+        history_messages,
+        Some(target.model.as_str()),
+    );
+
+    let custom_endpoint_val = if act.custom_endpoint {
+        cfg.execution.custom_endpoint.as_str()
+    } else {
+        ""
+    };
+    let url = resolve_endpoint_url(&provider.base_url, endpoint_type, custom_endpoint_val);
+    let use_multipart = matches!(
+        endpoint_type,
+        EndpointType::AudioTranscriptions | EndpointType::AudioTranslations
+    ) || (endpoint_type == EndpointType::Custom && !matched_files.is_empty());
+
+    let mut lines = vec![format!("curl -X POST {}", shell_single_quote(&url))];
+    if !use_multipart {
+        lines.push("  -H 'Content-Type: application/json'".to_string());
+    }
+
+    let has_custom_auth = act.custom_headers
+        && provider
+            .custom_headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("authorization"));
+    if !has_custom_auth {
+        if let Some(resolved_key) = provider.resolve_api_key() {
+            let token = if mask_secrets {
+                let env_name = provider.api_key_env.trim();
+                if env_name.is_empty() {
+                    "$API_KEY".to_string()
+                } else {
+                    format!("${}", env_name)
+                }
+            } else {
+                resolved_key
+            };
+            lines.push(format!(
+                "  -H {}",
+                shell_single_quote(&format!("Authorization: Bearer {}", token))
+            ));
+        } else if !provider.api_key_env.trim().is_empty() {
+            lines.push(format!(
+                "  -H {}",
+                shell_single_quote(&format!(
+                    "Authorization: Bearer ${}",
+                    provider.api_key_env.trim()
+                ))
+            ));
+        }
+    }
+
+    if act.custom_headers {
+        let mut sorted_headers: Vec<(&String, &String)> = provider.custom_headers.iter().collect();
+        sorted_headers.sort_by(|a, b| a.0.cmp(b.0));
+        for (k, v) in sorted_headers {
+            let rendered_val = if mask_secrets && should_mask_header_key(k) {
+                "***"
+            } else {
+                v.as_str()
+            };
+            lines.push(format!(
+                "  -H {}",
+                shell_single_quote(&format!("{}: {}", k, rendered_val))
+            ));
+        }
+    }
+
+    if use_multipart {
+        lines.push(format!(
+            "  -F {}",
+            shell_single_quote(&format!("model={}", target.model))
+        ));
+        if !prompt.trim().is_empty() {
+            lines.push(format!(
+                "  -F {}",
+                shell_single_quote(&format!("prompt={}", prompt.trim()))
+            ));
+        }
+        for f in matched_files {
+            let field = if f.field_name.trim().is_empty() {
+                "file"
+            } else {
+                f.field_name.trim()
+            };
+            let mime = if f.mime_type.trim().is_empty() {
+                "application/octet-stream"
+            } else {
+                f.mime_type.trim()
+            };
+            lines.push(format!(
+                "  -F {}",
+                shell_single_quote(&format!("{}=@{};type={}", field, f.path, mime))
+            ));
+        }
+        return lines.join(" \\\n");
+    }
+
+    let disallow_sampling = model_disallows_sampling_params(&target.model);
+    let has_history = history_messages.map(|h| h.len() > 1).unwrap_or(false);
+    let body = build_endpoint_payload(
+        cfg,
+        target,
+        sys_prompt.as_deref(),
+        &effective_prompt,
+        &messages,
+        has_history,
+        use_stream,
+        disallow_sampling,
+    );
+    let json_pretty = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
+    lines.push(format!("  -d {}", shell_single_quote(&json_pretty)));
+    lines.join(" \\\n")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_single_target_inner(
     client: reqwest::Client,
@@ -1775,5 +1943,32 @@ mod tests {
             false,
         );
         assert!(inactive_payload.get("tools").is_none());
+    }
+
+    #[test]
+    fn generates_live_curl_preview_with_masking_and_active_params() {
+        let mut cfg = BenchConfig::default();
+        let mut provider = cfg.providers[2].clone(); // groq
+        provider.api_key = "gsk_super_secret_token".to_string();
+        let target = cfg.targets[2].clone(); // groq llama
+
+        cfg.execution.web_search = WebSearchMode::High;
+        cfg.execution.active_params.temperature = false;
+        cfg.execution.extra_params.push(CustomSendParam {
+            key: "presence_penalty".to_string(),
+            value: "0.3".to_string(),
+            enabled: true,
+        });
+
+        let masked = build_curl_preview(&cfg, &target, &provider, "Check status", None, true);
+        assert!(masked.contains("curl -X POST 'https://api.groq.com/openai/v1/chat/completions'"));
+        assert!(masked.contains("Bearer $GROQ_API_KEY"));
+        assert!(!masked.contains("gsk_super_secret_token"));
+        assert!(!masked.contains("\"temperature\""));
+        assert!(masked.contains("\"presence_penalty\": 0.3"));
+        assert!(masked.contains("\"search_context_size\": \"high\""));
+
+        let revealed = build_curl_preview(&cfg, &target, &provider, "Check status", None, false);
+        assert!(revealed.contains("Bearer gsk_super_secret_token"));
     }
 }

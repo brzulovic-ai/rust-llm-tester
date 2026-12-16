@@ -1,7 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { CapabilityGraphView } from '../components/CapabilityGraphView';
+import { ModelCatalogManager } from '../components/ModelCatalogManager';
 import { WaterfallView } from '../components/WaterfallView';
 import type {
   EndpointFileAttachment,
@@ -15,6 +17,7 @@ import {
   resolveEndpointUrl,
   shouldUseMultipartUpload,
 } from '../utils/endpointUtils';
+import { generateCurlPreview } from '../utils/curlGenerator';
 import { runExecutionPool } from '../utils/executionEngine';
 import { createInitialTiming, extractHtmlSnippet, formatMs, parseSseLines } from '../utils/metrics';
 import { encodeShareState } from '../utils/shareUtils';
@@ -1299,5 +1302,192 @@ describe('Extended Coverage Suite (50+ Target)', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('displays the 5 Internet & Web Search presets and auto-enables Web Search when selected', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Internet & Web Search \(5\)/i }));
+    expect(screen.getByText(/01\. Live News Briefing/i)).toBeInTheDocument();
+    expect(screen.getByText(/02\. Real-Time Fact Verification/i)).toBeInTheDocument();
+    expect(screen.getByText(/03\. Tech Release Tracking/i)).toBeInTheDocument();
+    expect(screen.getByText(/04\. Market & Pricing Comparison/i)).toBeInTheDocument();
+    expect(screen.getByText(/05\. Multi-Source Citation Synthesis/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/02\. Real-Time Fact Verification/i));
+    const promptInput = screen.getByPlaceholderText(/Enter a prompt or pick a benchmark/i) as HTMLTextAreaElement;
+    expect(promptInput.value).toMatch(/Federal Funds target rate/i);
+
+    fireEvent.click(screen.getByText('Configuration & Models'));
+    const sidebarWebSearch = screen.getByLabelText('Web search mode') as HTMLSelectElement;
+    expect(sidebarWebSearch.value).toBe('auto');
+  });
+
+  it('generates and updates Live cURL Preview across Execution Engine, Send Config, and masking toggle', () => {
+    const provider: ProviderEndpoint = {
+      id: 'p-curl',
+      name: 'Groq Proxy',
+      kind: 'openai',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      apiKey: 'gsk_secret_12345',
+      customHeaders: { 'X-Custom-Token': 'tok-abc' },
+      directBrowser: true,
+      models: ['llama-3.3-70b-versatile'],
+    };
+    const target: TargetModel = {
+      id: 't-curl',
+      providerId: 'p-curl',
+      providerName: 'Groq Proxy',
+      providerKind: 'openai',
+      modelName: 'llama-3.3-70b-versatile',
+      enabled: true,
+    };
+
+    const maskedCurl = generateCurlPreview({
+      target,
+      provider,
+      prompt: 'Ping',
+      systemPrompt: { enabled: true, content: 'Be terse', personaId: null, targetMode: 'all', targetModelIds: [] },
+      executionConfig: {
+        mode: 'parallel',
+        concurrency: 2,
+        timeoutSec: 30,
+        stream: false,
+        temperature: 0.4,
+        maxTokens: 256,
+        topP: 0.9,
+        webSearch: 'high',
+        activeParams: { temperature: false, webSearch: true },
+        extraParams: [{ id: 'x1', key: 'presence_penalty', value: '0.5', enabled: true }],
+      },
+      maskApiKey: true,
+    });
+    expect(maskedCurl).toContain("curl -X POST 'https://api.groq.com/openai/v1/chat/completions'");
+    expect(maskedCurl).toContain("Bearer $API_KEY");
+    expect(maskedCurl).toContain("'X-Custom-Token: ***'");
+    expect(maskedCurl).not.toContain('gsk_secret_12345');
+    expect(maskedCurl).not.toContain('"temperature"');
+    expect(maskedCurl).toContain('"presence_penalty": 0.5');
+    expect(maskedCurl).toContain('"search_context_size": "high"');
+
+    const unmaskedCurl = generateCurlPreview({
+      target,
+      provider,
+      prompt: 'Ping',
+      systemPrompt: { enabled: false, content: '', personaId: null, targetMode: 'all', targetModelIds: [] },
+      executionConfig: {
+        mode: 'parallel',
+        concurrency: 1,
+        timeoutSec: 30,
+        stream: false,
+        temperature: 0.2,
+        maxTokens: 64,
+        topP: 1,
+      },
+      maskApiKey: false,
+    });
+    expect(unmaskedCurl).toContain('Bearer gsk_secret_12345');
+    expect(unmaskedCurl).toContain('X-Custom-Token: tok-abc');
+
+    render(<App />);
+    fireEvent.click(screen.getByText('Configuration & Models'));
+    const sidebarPreview = screen.getByTestId('live-curl-preview');
+    expect(sidebarPreview.textContent).toContain('curl -X POST');
+    fireEvent.change(screen.getByLabelText('Web search mode'), { target: { value: 'high' } });
+    expect(sidebarPreview.textContent).toContain('google_search');
+
+    // Open Chat view and verify Live cURL Preview reacts live to Send Config & draft input
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chat' })[0]);
+    const chatView = screen.getByTestId('chat-view');
+    const chatPreview = within(chatView).getByTestId('live-curl-preview');
+    const composer = within(chatView).getByLabelText('Chat follow-up message');
+    fireEvent.change(composer, { target: { value: 'Live curl draft prompt check' } });
+    expect(chatPreview.textContent).toContain('Live curl draft prompt check');
+
+    const maskCheckbox = within(chatView).getByLabelText('Mask API key in cURL preview') as HTMLInputElement;
+    expect(maskCheckbox.checked).toBe(true);
+    fireEvent.click(maskCheckbox);
+    expect(maskCheckbox.checked).toBe(false);
+  });
+
+  it('handles 800 models cleanly with pagination, multi-term search, family filter, batch actions, and expand modal', () => {
+    const models800 = Array.from({ length: 800 }, (_, i) => {
+      if (i < 300) return `meta-llama/llama-3.3-${i % 10 === 0 ? '70b-free' : '8b'}-${i}`;
+      if (i < 600) return `qwen/qwen-2.5-${i % 5 === 0 ? 'coder' : 'chat'}-${i}`;
+      return `openai/gpt-mini-${i}`;
+    });
+
+    const initialProvider: ProviderEndpoint = {
+      id: 'openrouter',
+      name: 'OpenRouter',
+      kind: 'openai',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'or-key',
+      customHeaders: {},
+      directBrowser: false,
+      models: models800,
+    };
+
+    const Harness = () => {
+      const [providers, setProviders] = useState<ProviderEndpoint[]>([initialProvider]);
+      const [targets, setTargets] = useState<TargetModel[]>([]);
+      return (
+        <ModelCatalogManager
+          providers={providers}
+          activeProvider={providers[0]}
+          targets={targets}
+          onProvidersChange={setProviders}
+          onTargetsChange={setTargets}
+          onDiscoverModels={() => {}}
+          discoverStatus="800 models discovered"
+        />
+      );
+    };
+
+    render(<Harness />);
+    expect(screen.getByText('800 total')).toBeInTheDocument();
+    expect(screen.getByText('800 matching')).toBeInTheDocument();
+
+    // Paginated in slices of 100 so 800 models never render all at once
+    const showMoreBtn = screen.getByRole('button', { name: /Show 100 more \(700 remaining\)/i });
+    expect(showMoreBtn).toBeInTheDocument();
+    fireEvent.click(showMoreBtn);
+    expect(screen.getByRole('button', { name: /Show 100 more \(600 remaining\)/i })).toBeInTheDocument();
+
+    // Family prefix dropdown filters to qwen (300)
+    const familySelect = screen.getByLabelText('Filter catalog by family or prefix') as HTMLSelectElement;
+    fireEvent.change(familySelect, { target: { value: 'qwen' } });
+    expect(screen.getByText('300 matching')).toBeInTheDocument();
+
+    // Multi-term search narrows within qwen
+    const catalogSearch = screen.getByLabelText('Filter catalog models');
+    fireEvent.change(catalogSearch, { target: { value: 'coder 305' } });
+    expect(screen.getByText('1 matching')).toBeInTheDocument();
+    expect(screen.getByText('qwen/qwen-2.5-coder-305')).toBeInTheDocument();
+
+    // Batch-add filtered model and clear filter to filter across llama 70b free (30)
+    fireEvent.click(screen.getByRole('button', { name: /Add Filtered \(1\)/i }));
+    expect(screen.getByText('1/1 active')).toBeInTheDocument();
+
+    fireEvent.change(familySelect, { target: { value: 'all' } });
+    fireEvent.change(catalogSearch, { target: { value: 'llama 70b free' } });
+    expect(screen.getByText('30 matching')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add Filtered \(30\)/i }));
+    expect(screen.getByText('31/31 active')).toBeInTheDocument();
+
+    // Filter active targets and bulk disable
+    const targetFilter = screen.getByLabelText('Filter active target models');
+    fireEvent.change(targetFilter, { target: { value: 'qwen' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
+    expect(screen.getByText('30/31 active')).toBeInTheDocument();
+
+    // Expand modal dialog opens a two-column workspace for 800-model browsing
+    fireEvent.click(screen.getByRole('button', { name: /Expand 800-model catalog browser/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Browse and filter model catalog' });
+    expect(within(dialog).getByText('Browse & Filter Model Catalog')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close model catalog modal' }));
+    expect(screen.queryByRole('dialog', { name: 'Browse and filter model catalog' })).not.toBeInTheDocument();
+  });
 });
+
+
 

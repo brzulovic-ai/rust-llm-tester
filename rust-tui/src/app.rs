@@ -2,8 +2,8 @@ use crate::config::{
     BenchConfig, CustomSendParam, ExecutionMode, TargetConfig, ThemeId, WebSearchMode,
 };
 use crate::engine::{
-    spawn_benchmark_batch, spawn_chat_turn, spawn_refresh_provider_models, ChatTurnMessage,
-    EngineEvent, ModelRunResult, RunStatus,
+    build_curl_preview, spawn_benchmark_batch, spawn_chat_turn, spawn_refresh_provider_models,
+    ChatTurnMessage, EngineEvent, ModelRunResult, RunStatus,
 };
 use crate::export::{
     discover_json_files, expand_user_path, export_bundle, import_json_file, load_history,
@@ -246,6 +246,31 @@ pub enum ConfigFocus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelStatusFilter {
+    All,
+    Disabled,
+    Enabled,
+}
+
+impl ModelStatusFilter {
+    pub fn next(self) -> Self {
+        match self {
+            ModelStatusFilter::All => ModelStatusFilter::Disabled,
+            ModelStatusFilter::Disabled => ModelStatusFilter::Enabled,
+            ModelStatusFilter::Enabled => ModelStatusFilter::All,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ModelStatusFilter::All => "All",
+            ModelStatusFilter::Disabled => "Available",
+            ModelStatusFilter::Enabled => "Active",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaterfallSortField {
     Order,
     Model,
@@ -337,6 +362,7 @@ pub struct UiLayoutZones {
     pub chat_params_offset: usize,
     pub chat_inspector_area: Rect,
     pub chat_messages_area: Rect,
+    pub chat_curl_area: Rect,
     pub chat_composer_area: Rect,
     pub import_dialog_area: Rect,
     pub import_dialog_list_area: Rect,
@@ -361,6 +387,10 @@ pub struct AppState {
     pub selected_config_idx: usize,
     pub selected_subgroup_idx: usize,
     pub model_filter: String,
+    pub model_status_filter: ModelStatusFilter,
+    pub model_scope_selected_provider: bool,
+    pub adding_model: bool,
+    pub add_model_input: String,
     pub editing_subgroup_name: bool,
     pub subgroup_name_input: String,
     pub refreshing_providers: HashSet<String>,
@@ -389,6 +419,8 @@ pub struct AppState {
     pub chat_running: bool,
     pub chat_active_assistant_idx: Option<usize>,
     pub chat_last_result: Option<ModelRunResult>,
+    pub chat_show_curl: bool,
+    pub curl_mask_secrets: bool,
     pub import_dialog_open: bool,
     pub import_dialog_input: String,
     pub import_dialog_files: Vec<PathBuf>,
@@ -448,6 +480,10 @@ impl AppState {
             selected_config_idx: 0,
             selected_subgroup_idx: 0,
             model_filter: String::new(),
+            model_status_filter: ModelStatusFilter::All,
+            model_scope_selected_provider: false,
+            adding_model: false,
+            add_model_input: String::new(),
             editing_subgroup_name: false,
             subgroup_name_input: String::new(),
             refreshing_providers: HashSet::new(),
@@ -480,6 +516,8 @@ impl AppState {
             chat_running: false,
             chat_active_assistant_idx: None,
             chat_last_result: None,
+            chat_show_curl: true,
+            curl_mask_secrets: true,
             import_dialog_open: false,
             import_dialog_input: String::new(),
             import_dialog_files: Vec::new(),
@@ -500,16 +538,38 @@ impl AppState {
         self.config.ui.theme
     }
 
-    /// Returns indices into `self.config.targets` matching `self.model_filter`
-    /// across model name, provider id, and provider display name.
+    /// Returns indices into `self.config.targets` matching space-separated terms
+    /// in `self.model_filter`, optional status filter (`All`/`Disabled`/`Enabled`),
+    /// and optional selected-provider scope.
     pub fn filtered_target_indices(&self) -> Vec<usize> {
         let query = self.model_filter.trim().to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let scoped_provider_id = if self.model_scope_selected_provider {
+            self.config
+                .providers
+                .get(self.selected_provider_idx)
+                .map(|p| p.id.as_str())
+        } else {
+            None
+        };
+
         self.config
             .targets
             .iter()
             .enumerate()
             .filter(|(_, t)| {
-                if query.is_empty() {
+                if let Some(pid) = scoped_provider_id {
+                    if t.provider_id != pid {
+                        return false;
+                    }
+                }
+                match self.model_status_filter {
+                    ModelStatusFilter::All => {}
+                    ModelStatusFilter::Disabled if t.enabled => return false,
+                    ModelStatusFilter::Enabled if !t.enabled => return false,
+                    _ => {}
+                }
+                if terms.is_empty() {
                     return true;
                 }
                 let provider_name = self
@@ -517,12 +577,149 @@ impl AppState {
                     .find_provider(&t.provider_id)
                     .map(|p| p.name.as_str())
                     .unwrap_or("");
-                t.model.to_lowercase().contains(&query)
-                    || t.provider_id.to_lowercase().contains(&query)
-                    || provider_name.to_lowercase().contains(&query)
+                let hay = format!(
+                    "{} {} {}",
+                    t.model.to_lowercase(),
+                    t.provider_id.to_lowercase(),
+                    provider_name.to_lowercase()
+                );
+                terms.iter().all(|term| hay.contains(term))
             })
             .map(|(i, _)| i)
             .collect()
+    }
+
+    pub fn start_add_model(&mut self) {
+        let Some(provider) = self.config.providers.get(self.selected_provider_idx) else {
+            self.status_message = "No provider configured to add models.".to_string();
+            return;
+        };
+        self.adding_model = true;
+        self.add_model_input.clear();
+        self.status_message = format!(
+            "Add model ID(s) to {} (comma-separated, Enter to add, Esc to cancel)",
+            provider.name
+        );
+    }
+
+    pub fn commit_add_model(&mut self) {
+        let raw = self.add_model_input.trim().to_string();
+        self.adding_model = false;
+        self.add_model_input.clear();
+        if raw.is_empty() {
+            self.status_message = "Add model cancelled (empty input).".to_string();
+            return;
+        }
+        let Some(provider) = self.config.providers.get(self.selected_provider_idx).cloned() else {
+            self.status_message = "No provider selected.".to_string();
+            return;
+        };
+        let (added_new, enabled_total) = self.config.add_manual_models(&provider.id, &raw);
+        if enabled_total > 0 {
+            self.config_dirty = true;
+            self.model_status_filter = ModelStatusFilter::All;
+            self.clamp_model_selection();
+            self.status_message = format!(
+                "Added/enabled {} model(s) on {} (+{} new target)",
+                enabled_total, provider.name, added_new
+            );
+        } else {
+            self.status_message = "No valid model IDs entered.".to_string();
+        }
+    }
+
+    pub fn current_curl_preview(&self, use_chat_history: bool) -> String {
+        let target_opt = if use_chat_history {
+            self.active_chat_target().cloned()
+        } else {
+            let filtered = self.filtered_target_indices();
+            filtered
+                .get(self.selected_config_idx)
+                .and_then(|&idx| self.config.targets.get(idx))
+                .cloned()
+                .or_else(|| self.config.enabled_targets().into_iter().next().cloned())
+                .or_else(|| self.config.targets.first().cloned())
+        };
+
+        let Some(target) = target_opt else {
+            return "# Select or enable a target model to preview the generated curl command."
+                .to_string();
+        };
+        let Some(provider) = self.config.find_provider(&target.provider_id) else {
+            return format!(
+                "# Provider '{}' not found for target '{}'.",
+                target.provider_id, target.model
+            );
+        };
+
+        if !use_chat_history {
+            return build_curl_preview(
+                &self.config,
+                &target,
+                provider,
+                &self.prompt,
+                None,
+                self.curl_mask_secrets,
+            );
+        }
+
+        let mut preview_history = self.chat_messages.clone();
+        let draft = self.chat_input.trim().to_string();
+        if !draft.is_empty() {
+            while preview_history
+                .last()
+                .map(|m| {
+                    m.role.eq_ignore_ascii_case("assistant")
+                        && (m.content.trim().is_empty()
+                            || m.content.trim() == "..."
+                            || m.content.trim_start().starts_with("ERROR:"))
+                })
+                .unwrap_or(false)
+            {
+                preview_history.pop();
+            }
+            preview_history.push(ChatTurnMessage {
+                role: "user".to_string(),
+                content: draft,
+                model_name: None,
+            });
+        } else if preview_history.is_empty() && !self.prompt.trim().is_empty() {
+            preview_history.push(ChatTurnMessage {
+                role: "user".to_string(),
+                content: self.prompt.clone(),
+                model_name: None,
+            });
+        } else {
+            while preview_history
+                .last()
+                .map(|m| m.role.eq_ignore_ascii_case("assistant"))
+                .unwrap_or(false)
+            {
+                preview_history.pop();
+            }
+            if preview_history.is_empty() && !self.prompt.trim().is_empty() {
+                preview_history.push(ChatTurnMessage {
+                    role: "user".to_string(),
+                    content: self.prompt.clone(),
+                    model_name: None,
+                });
+            }
+        }
+
+        let effective_prompt = preview_history
+            .iter()
+            .rfind(|m| m.role.eq_ignore_ascii_case("user"))
+            .map(|m| m.content.as_str())
+            .unwrap_or(self.prompt.as_str());
+
+        build_curl_preview(
+            &self.config,
+            &target,
+            provider,
+            effective_prompt,
+            Some(&preview_history),
+            self.curl_mask_secrets,
+        )
     }
 
     fn clamp_model_selection(&mut self) {
@@ -1429,6 +1626,30 @@ impl AppState {
             return;
         }
 
+        if self.active_tab == ActiveTab::ConfigEditor && self.adding_model {
+            match key.code {
+                KeyCode::Esc => {
+                    self.adding_model = false;
+                    self.add_model_input.clear();
+                    self.status_message = "Add model cancelled.".to_string();
+                }
+                KeyCode::Enter => {
+                    self.commit_add_model();
+                }
+                KeyCode::Backspace => {
+                    self.add_model_input.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.add_model_input.clear();
+                }
+                KeyCode::Char(c) => {
+                    self.add_model_input.push(c);
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if self.active_tab == ActiveTab::ConfigEditor
             && self.config_focus == ConfigFocus::ModelFilter
         {
@@ -1782,6 +2003,41 @@ impl AppState {
             {
                 self.chat_scroll = self.chat_scroll.saturating_add(3);
             }
+            KeyCode::Char('U') if self.active_tab == ActiveTab::Chat => {
+                self.chat_show_curl = !self.chat_show_curl;
+                self.status_message = format!(
+                    "Chat live cURL preview: {}",
+                    if self.chat_show_curl { "shown" } else { "hidden" }
+                );
+            }
+            KeyCode::Char('K')
+                if matches!(self.active_tab, ActiveTab::Chat | ActiveTab::ConfigEditor) =>
+            {
+                self.curl_mask_secrets = !self.curl_mask_secrets;
+                self.status_message = format!(
+                    "cURL preview API keys: {}",
+                    if self.curl_mask_secrets {
+                        "masked ($ENV)"
+                    } else {
+                        "revealed"
+                    }
+                );
+            }
+            KeyCode::PageDown
+                if self.active_tab == ActiveTab::ConfigEditor
+                    && self.config_focus == ConfigFocus::Models =>
+            {
+                let len = self.filtered_target_indices().len();
+                if len > 0 {
+                    self.selected_config_idx = (self.selected_config_idx + 15).min(len - 1);
+                }
+            }
+            KeyCode::PageUp
+                if self.active_tab == ActiveTab::ConfigEditor
+                    && self.config_focus == ConfigFocus::Models =>
+            {
+                self.selected_config_idx = self.selected_config_idx.saturating_sub(15);
+            }
             KeyCode::PageDown if self.active_tab == ActiveTab::Chat => {
                 let max_idx = self.chat_config_rows().len().saturating_sub(1);
                 match self.chat_focus {
@@ -1934,6 +2190,38 @@ impl AppState {
                 self.config.system_prompt.enabled = true;
                 self.config_dirty = true;
                 self.status_message = format!("Persona: {}", next.name);
+            }
+            KeyCode::Char('A') if self.active_tab == ActiveTab::ConfigEditor => {
+                self.start_add_model();
+            }
+            KeyCode::Char('F') if self.active_tab == ActiveTab::ConfigEditor => {
+                self.model_status_filter = self.model_status_filter.next();
+                self.selected_config_idx = 0;
+                self.clamp_model_selection();
+                self.status_message = format!(
+                    "Model status filter: {} ({} match(es))",
+                    self.model_status_filter.label(),
+                    self.filtered_target_indices().len()
+                );
+            }
+            KeyCode::Char('O') if self.active_tab == ActiveTab::ConfigEditor => {
+                self.model_scope_selected_provider = !self.model_scope_selected_provider;
+                self.selected_config_idx = 0;
+                self.clamp_model_selection();
+                let scope_label = if self.model_scope_selected_provider {
+                    self.config
+                        .providers
+                        .get(self.selected_provider_idx)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| "Selected Provider".to_string())
+                } else {
+                    "All Providers".to_string()
+                };
+                self.status_message = format!(
+                    "Model scope: {} ({} match(es))",
+                    scope_label,
+                    self.filtered_target_indices().len()
+                );
             }
             KeyCode::Char('d') if self.active_tab == ActiveTab::ConfigEditor => {
                 self.refresh_selected_provider();
@@ -2175,7 +2463,17 @@ impl AppState {
                 if let Some(item) = PROMPT_SUITES.get(self.selected_suite_idx) {
                     self.prompt = item.prompt.to_string();
                     self.run_title = item.title.to_string();
-                    self.status_message = format!("Loaded prompt: {}", item.title);
+                    if item.id.starts_with("ws-")
+                        && self.config.execution.web_search == WebSearchMode::None
+                    {
+                        self.config.execution.web_search = WebSearchMode::Auto;
+                        self.config.execution.active_params.web_search = true;
+                        self.config_dirty = true;
+                        self.status_message =
+                            format!("Loaded preset: {} (Web Search: auto)", item.title);
+                    } else {
+                        self.status_message = format!("Loaded prompt: {}", item.title);
+                    }
                 }
             }
             ActiveTab::Waterfall => {
@@ -3086,6 +3384,13 @@ impl AppState {
             if self.prompt.trim().is_empty() || matches_any_suite {
                 self.prompt = item.prompt.to_string();
                 self.run_title = item.title.to_string();
+                if item.id.starts_with("ws-")
+                    && self.config.execution.web_search == WebSearchMode::None
+                {
+                    self.config.execution.web_search = WebSearchMode::Auto;
+                    self.config.execution.active_params.web_search = true;
+                    self.config_dirty = true;
+                }
             }
         }
         let target_id = self
@@ -3738,6 +4043,17 @@ impl AppState {
                             self.chat_filtering_models = false;
                             self.chat_focus = ChatFocus::Messages;
                             self.chat_editing_composer = false;
+                        } else if self.layout_zones.chat_curl_area.contains(pos) {
+                            self.chat_filtering_models = false;
+                            self.curl_mask_secrets = !self.curl_mask_secrets;
+                            self.status_message = format!(
+                                "cURL preview API keys: {}",
+                                if self.curl_mask_secrets {
+                                    "masked ($ENV)"
+                                } else {
+                                    "revealed"
+                                }
+                            );
                         } else if self.layout_zones.chat_composer_area.contains(pos) {
                             self.chat_filtering_models = false;
                             self.chat_focus = ChatFocus::Composer;
@@ -3918,7 +4234,8 @@ mod tests {
             chat_params_area: Rect::new(0, 6, 42, 12),
             chat_params_offset: 0,
             chat_inspector_area: Rect::new(0, 18, 42, 5),
-            chat_messages_area: Rect::new(42, 3, 58, 15),
+            chat_messages_area: Rect::new(42, 3, 58, 12),
+            chat_curl_area: Rect::new(42, 15, 58, 3),
             chat_composer_area: Rect::new(42, 18, 58, 5),
             import_dialog_area: Rect::new(12, 5, 76, 16),
             import_dialog_list_area: Rect::new(13, 10, 74, 10),
@@ -4449,6 +4766,103 @@ mod tests {
         assert_eq!(app.prompt, "Web Search Check");
 
         let _ = std::fs::remove_dir_all(&dir);
+
+        // Selecting an Internet & Web Search preset auto-upgrades WebSearchMode::None -> Auto
+        app.config.execution.web_search = WebSearchMode::None;
+        app.active_tab = ActiveTab::PromptSuites;
+        let ws_idx = PROMPT_SUITES
+            .iter()
+            .position(|s| s.id == "ws-01")
+            .expect("ws-01 preset");
+        app.selected_suite_idx = ws_idx;
+        app.activate_selected();
+        assert_eq!(app.run_title, "01. Live News Briefing");
+        assert_eq!(app.config.execution.web_search, WebSearchMode::Auto);
+        assert!(app.config.execution.active_params.web_search);
+    }
+
+    #[test]
+    fn config_handles_800_models_multi_term_filter_status_and_manual_add() {
+        let mut app = test_app();
+        app.active_tab = ActiveTab::ConfigEditor;
+        let provider_id = app.config.providers[2].id.clone(); // groq
+        app.selected_provider_idx = 2;
+
+        // Populate 800 models on the provider
+        let models_800: Vec<String> = (0..800)
+            .map(|i| {
+                if i % 20 == 0 {
+                    format!("meta-llama/llama-3.3-70b-free-{}", i)
+                } else {
+                    format!("vendor{}/model-v{}-chat", i % 5, i)
+                }
+            })
+            .collect();
+        let (_, added) = app.config.aggregate_provider_models(&provider_id, &models_800);
+        assert_eq!(added, 800);
+
+        // Multi-term filter narrows 800+ models across non-adjacent words
+        app.model_filter = "llama 70b free".to_string();
+        let matched = app.filtered_target_indices();
+        assert_eq!(matched.len(), 40);
+
+        // Status filter cycles All -> Available (Disabled) -> Active (Enabled)
+        app.model_status_filter = ModelStatusFilter::Disabled;
+        assert_eq!(app.filtered_target_indices().len(), 40);
+        app.select_filtered_targets();
+        app.model_status_filter = ModelStatusFilter::Enabled;
+        assert_eq!(app.filtered_target_indices().len(), 40);
+
+        // Toggle provider scope via Shift+O
+        app.model_status_filter = ModelStatusFilter::All;
+        app.model_filter.clear();
+        app.handle_key(KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT));
+        assert!(app.model_scope_selected_provider);
+        let scoped = app.filtered_target_indices();
+        assert!(scoped.iter().all(|&i| app.config.targets[i].provider_id == provider_id));
+
+        // Add custom comma-separated models via Shift+A
+        app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
+        assert!(app.adding_model);
+        for ch in "custom/alpha-99, custom/beta-100".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.adding_model);
+        assert!(app
+            .config
+            .targets
+            .iter()
+            .any(|t| t.provider_id == provider_id && t.model == "custom/alpha-99" && t.enabled));
+        assert!(app
+            .config
+            .targets
+            .iter()
+            .any(|t| t.provider_id == provider_id && t.model == "custom/beta-100" && t.enabled));
+    }
+
+    #[test]
+    fn chat_and_config_live_curl_preview_toggles_work() {
+        let mut app = test_app();
+        app.active_tab = ActiveTab::Chat;
+        app.chat_input = "Explain Raft in 2 bullets".to_string();
+
+        let chat_curl = app.current_curl_preview(true);
+        assert!(chat_curl.contains("curl -X POST"));
+        assert!(chat_curl.contains("Explain Raft in 2 bullets"));
+
+        // Shift+U toggles live cURL pane visibility; Shift+K toggles API key masking
+        assert!(app.chat_show_curl);
+        app.handle_key(KeyEvent::new(KeyCode::Char('U'), KeyModifiers::SHIFT));
+        assert!(!app.chat_show_curl);
+
+        assert!(app.curl_mask_secrets);
+        app.handle_key(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT));
+        assert!(!app.curl_mask_secrets);
+
+        app.active_tab = ActiveTab::ConfigEditor;
+        let cfg_curl = app.current_curl_preview(false);
+        assert!(cfg_curl.contains("curl -X POST"));
     }
 }
 

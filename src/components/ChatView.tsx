@@ -32,6 +32,7 @@ import type {
 import { ENDPOINT_PRESETS, filesForEndpoint } from '../utils/endpointUtils';
 import { resolveSystemPromptForTarget } from '../utils/executionEngine';
 import { classifyResultStatus, formatMs } from '../utils/metrics';
+import { CurlPreviewPanel } from './CurlPreviewPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface ChatViewProps {
@@ -265,6 +266,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
     : undefined;
 
   const statusBadge = lastResult ? classifyResultStatus(lastResult) : null;
+
+  const previewHistory = useMemo(() => {
+    const base = messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+      modelName: m.modelName,
+    }));
+    const draft = chatInput.trim();
+    if (draft) {
+      base.push({ role: 'user', content: draft, modelName: undefined });
+    } else if (base.length > 0 && base[base.length - 1].role === 'assistant') {
+      base.pop();
+    }
+    return base;
+  }, [messages, chatInput]);
+
+  const previewPrompt = useMemo(() => {
+    const lastUser = [...previewHistory].reverse().find((m) => m.role === 'user');
+    return lastUser?.content ?? '';
+  }, [previewHistory]);
 
   return (
     <div
@@ -1259,6 +1280,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
               )}
             </div>
           </div>
+
+          <CurlPreviewPanel
+            targets={targets}
+            providers={providers}
+            selectedTargetId={activeTarget?.id}
+            prompt={previewPrompt}
+            historyMessages={previewHistory}
+            systemPrompt={systemPrompt}
+            executionConfig={executionConfig}
+            endpointFiles={endpointFiles}
+            title="Live cURL Preview (Next Turn)"
+            maxHeightClass="max-h-52"
+          />
         </div>
       </section>
 
