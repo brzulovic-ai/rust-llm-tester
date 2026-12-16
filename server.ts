@@ -27,6 +27,7 @@ interface ProxyChatBody {
   maxTokens?: number;
   topP?: number;
   seed?: number;
+  webSearch?: string;
   stream?: boolean;
   timeoutMs?: number;
   extraParams?: Record<string, unknown>;
@@ -45,6 +46,7 @@ interface GeminiChatBody {
   stream?: boolean;
   timeoutMs?: number;
   seed?: number;
+  webSearch?: string;
 }
 
 interface SupabaseProxyBody {
@@ -89,6 +91,13 @@ function stripUnsupportedParamsOn400(payload: Record<string, unknown>, errorText
     (lower.includes('max_completion_tokens') ||
       lower.includes('unsupported') ||
       lower.includes('not supported'));
+  const mentionsWebSearch =
+    lower.includes('web_search') ||
+    lower.includes('search_context_size') ||
+    (lower.includes('tools') &&
+      (lower.includes('unsupported') ||
+        lower.includes('not supported') ||
+        lower.includes('unknown')));
 
   if ((mentionsTemp || mentionsTopP) && 'temperature' in payload) {
     delete payload.temperature;
@@ -105,6 +114,18 @@ function stripUnsupportedParamsOn400(payload: Record<string, unknown>, errorText
   if (mentionsMaxTokens && typeof payload.max_tokens === 'number') {
     payload.max_completion_tokens = payload.max_tokens;
     delete payload.max_tokens;
+    changed = true;
+  }
+  if (mentionsWebSearch && 'web_search_options' in payload) {
+    delete payload.web_search_options;
+    changed = true;
+  }
+  if (mentionsWebSearch && 'web_search' in payload) {
+    delete payload.web_search;
+    changed = true;
+  }
+  if (mentionsWebSearch && 'tools' in payload) {
+    delete payload.tools;
     changed = true;
   }
   return changed;
@@ -252,6 +273,11 @@ async function startServer() {
     if (typeof body.maxTokens === 'number' && body.maxTokens > 0) payload.max_tokens = body.maxTokens;
     if (!disallowSampling && typeof body.topP === 'number') payload.top_p = body.topP;
     if (typeof body.seed === 'number') payload.seed = body.seed;
+    if (body.webSearch && body.webSearch !== 'none') {
+      const size =
+        body.webSearch === 'low' ? 'low' : body.webSearch === 'high' ? 'high' : 'medium';
+      payload.web_search_options = { search_context_size: size };
+    }
     if (body.extraParams && typeof body.extraParams === 'object' && !Array.isArray(body.extraParams)) {
       for (const [k, v] of Object.entries(body.extraParams)) {
         if (k.trim()) {
@@ -551,6 +577,9 @@ async function startServer() {
     const config: Record<string, unknown> = {};
     if (systemMsg) config.systemInstruction = systemMsg;
     if (typeof body?.seed === 'number') config.seed = body.seed;
+    if (body?.webSearch && body.webSearch !== 'none') {
+      config.tools = [{ googleSearch: {} }];
+    }
 
     const timeoutMs = Math.min(Math.max(body?.timeoutMs ?? 300000, 1000), 600000);
     let aborted = false;

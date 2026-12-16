@@ -27,6 +27,7 @@ import type {
   SyncLogEntry,
   SystemPromptConfig,
   TargetModel,
+  WebSearchMode,
 } from '../types/benchmark';
 import {
   ENDPOINT_PRESETS,
@@ -944,6 +945,35 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   </label>
                 </div>
               </div>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Web Search
+                </span>
+                <select
+                  aria-label="Web search mode"
+                  value={executionConfig.webSearch ?? 'none'}
+                  onChange={(e) =>
+                    onExecutionConfigChange({
+                      ...executionConfig,
+                      webSearch: e.target.value as WebSearchMode,
+                    })
+                  }
+                  className="w-full px-2 py-1.5 rounded border text-xs"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <option value="none">None (Disabled)</option>
+                  <option value="auto">Auto (Provider Default)</option>
+                  <option value="low">Low (Fast Search)</option>
+                  <option value="medium">Medium (Balanced)</option>
+                  <option value="high">High (Deep Search)</option>
+                  <option value="google-search">Google Search Grounding</option>
+                </select>
+              </label>
             </div>
 
             {/* Endpoint File Handling & Management */}
@@ -1011,7 +1041,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
 
               <div className="flex items-center justify-between gap-2">
                 <label
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-medium cursor-pointer"
+                  className="relative overflow-hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-medium cursor-pointer focus-within:ring-2"
                   style={{
                     borderColor: 'var(--border-subtle)',
                     backgroundColor: 'var(--bg-surface)',
@@ -1026,7 +1056,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                     accept={activePreset.acceptHint || '*/*'}
                     aria-label="Attach files for endpoint"
                     onChange={handleFileUpload}
-                    className="hidden"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />
                 </label>
 
@@ -1515,7 +1545,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                 <div className="flex items-center gap-2">
                   {onImportJsonFile && (
                     <label
-                      className="inline-flex items-center gap-1 text-[11px] hover:underline cursor-pointer"
+                      className="relative overflow-hidden inline-flex items-center gap-1 text-[11px] hover:underline cursor-pointer"
                       style={{ color: 'var(--accent-primary)' }}
                     >
                       <Upload className="w-3 h-3" />
@@ -1524,7 +1554,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                         type="file"
                         accept=".json,application/json"
                         aria-label="Import benchmark JSON in history"
-                        className="sr-only"
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (file) onImportJsonFile(file);

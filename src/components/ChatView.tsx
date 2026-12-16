@@ -27,6 +27,7 @@ import type {
   SendParamActivation,
   SystemPromptConfig,
   TargetModel,
+  WebSearchMode,
 } from '../types/benchmark';
 import { ENDPOINT_PRESETS, filesForEndpoint } from '../utils/endpointUtils';
 import { resolveSystemPromptForTarget } from '../utils/executionEngine';
@@ -806,6 +807,44 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <option value="shimmer">shimmer</option>
                 </select>
               </div>
+            </div>
+
+            <div className={`space-y-1 ${isParamActive('webSearch') ? '' : 'opacity-60'}`}>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <input
+                  type="checkbox"
+                  aria-label="Activate Web Search param"
+                  checked={isParamActive('webSearch')}
+                  onChange={(e) => setParamActive('webSearch', e.target.checked)}
+                />
+                <span>Web Search</span>
+              </label>
+              <select
+                aria-label="Chat web search"
+                value={executionConfig.webSearch ?? 'none'}
+                onChange={(e) =>
+                  onExecutionConfigChange({
+                    ...executionConfig,
+                    webSearch: e.target.value as WebSearchMode,
+                    ...(e.target.value !== 'none'
+                      ? { activeParams: { ...activeParams, webSearch: true } }
+                      : {}),
+                  })
+                }
+                className="w-full px-2 py-1.5 rounded border text-xs"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <option value="none">None (Disabled)</option>
+                <option value="auto">Auto (Provider Default)</option>
+                <option value="low">Low (Fast Search)</option>
+                <option value="medium">Medium (Balanced)</option>
+                <option value="high">High (Deep Search)</option>
+                <option value="google-search">Google Search Grounding</option>
+              </select>
             </div>
 
             <div className="flex flex-wrap items-center gap-4 pt-1">

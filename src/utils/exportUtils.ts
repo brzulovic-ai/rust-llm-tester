@@ -157,6 +157,7 @@ const DEFAULT_IMPORTED_EXECUTION: ExecutionConfig = {
   topP: 1,
   randomizeOrder: false,
   endpointType: 'chat-completions',
+  webSearch: 'none',
 };
 
 /**

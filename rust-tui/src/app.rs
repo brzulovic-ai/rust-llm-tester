@@ -1,11 +1,13 @@
-use crate::config::{BenchConfig, CustomSendParam, ExecutionMode, TargetConfig, ThemeId};
+use crate::config::{
+    BenchConfig, CustomSendParam, ExecutionMode, TargetConfig, ThemeId, WebSearchMode,
+};
 use crate::engine::{
     spawn_benchmark_batch, spawn_chat_turn, spawn_refresh_provider_models, ChatTurnMessage,
     EngineEvent, ModelRunResult, RunStatus,
 };
 use crate::export::{
-    export_bundle, load_history, load_latest_export, push_run_supabase, save_run_to_history,
-    BenchmarkRunRecord,
+    discover_json_files, expand_user_path, export_bundle, import_json_file, load_history,
+    push_run_supabase, save_run_to_history, BenchmarkRunRecord,
 };
 use crate::suites::{PING_PROBE_PROMPT, PROMPT_SUITES, SYSTEM_PERSONAS};
 use chrono::Utc;
@@ -76,8 +78,22 @@ impl ActiveTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptFocus {
+    Suites,
+    ActivePrompt,
+    Preview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponsesFocus {
+    Targets,
+    Output,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatFocus {
     Params,
+    Inspector,
     Messages,
     Composer,
 }
@@ -105,6 +121,7 @@ pub enum ChatParamField {
     TopP,
     MaxTokens,
     Seed,
+    WebSearch,
     TtsVoice,
     SystemPromptEnabled,
     SystemPersona,
@@ -116,7 +133,7 @@ pub enum ChatParamField {
     RandomizeOrder,
 }
 
-pub const CHAT_PARAM_FIELDS: [ChatParamField; 23] = [
+pub const CHAT_PARAM_FIELDS: [ChatParamField; 24] = [
     ChatParamField::TargetModel,
     ChatParamField::ProviderName,
     ChatParamField::BaseUrl,
@@ -131,6 +148,7 @@ pub const CHAT_PARAM_FIELDS: [ChatParamField; 23] = [
     ChatParamField::TopP,
     ChatParamField::MaxTokens,
     ChatParamField::Seed,
+    ChatParamField::WebSearch,
     ChatParamField::TtsVoice,
     ChatParamField::SystemPromptEnabled,
     ChatParamField::SystemPersona,
@@ -159,6 +177,7 @@ impl ChatParamField {
             ChatParamField::TopP => "Top P",
             ChatParamField::MaxTokens => "Max Tokens",
             ChatParamField::Seed => "Seed",
+            ChatParamField::WebSearch => "Web Search",
             ChatParamField::TtsVoice => "TTS Voice",
             ChatParamField::SystemPromptEnabled => "System Layer On",
             ChatParamField::SystemPersona => "System Persona",
@@ -178,6 +197,7 @@ impl ChatParamField {
                 | ChatParamField::ProviderName
                 | ChatParamField::EndpointType
                 | ChatParamField::Stream
+                | ChatParamField::WebSearch
                 | ChatParamField::SystemPromptEnabled
                 | ChatParamField::SystemPersona
                 | ChatParamField::EndpointFilesCount
@@ -202,6 +222,7 @@ impl ChatParamField {
             ChatParamField::TopP => "←/→ (+/-0.05) or Enter/e to type top_p (0.0..1.0)",
             ChatParamField::MaxTokens => "←/→ (+/-128) or Enter/e to type max_tokens (0 = omit)",
             ChatParamField::Seed => "←/→ or Enter/e to type seed integer (empty = none)",
+            ChatParamField::WebSearch => "Enter/→ next · Shift+Enter/← prev web search (none, auto, low, medium, high, google-search)",
             ChatParamField::TtsVoice => "Enter/e to edit TTS voice (e.g. alloy, nova, echo)",
             ChatParamField::SystemPromptEnabled => "Enter/Space/←/→ toggles System Prompt Layer",
             ChatParamField::SystemPersona => "Enter/→ next · Shift+Enter/← prev System Persona (or none)",
@@ -221,6 +242,7 @@ pub enum ConfigFocus {
     Models,
     ModelFilter,
     Subgroups,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +323,7 @@ pub struct UiLayoutZones {
     pub waterfall_table_area: Rect,
     pub waterfall_offset: usize,
     pub diff_area: Rect,
+    pub graph_area: Rect,
     pub config_settings_area: Rect,
     pub config_providers_area: Rect,
     pub config_providers_offset: usize,
@@ -309,10 +332,15 @@ pub struct UiLayoutZones {
     pub config_models_offset: usize,
     pub config_subgroups_area: Rect,
     pub config_subgroups_offset: usize,
+    pub chat_filter_area: Rect,
     pub chat_params_area: Rect,
     pub chat_params_offset: usize,
+    pub chat_inspector_area: Rect,
     pub chat_messages_area: Rect,
     pub chat_composer_area: Rect,
+    pub import_dialog_area: Rect,
+    pub import_dialog_list_area: Rect,
+    pub import_dialog_list_offset: usize,
 }
 
 pub struct AppState {
@@ -320,6 +348,8 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub config_dirty: bool,
     pub active_tab: ActiveTab,
+    pub prompt_focus: PromptFocus,
+    pub responses_focus: ResponsesFocus,
     pub config_focus: ConfigFocus,
     pub config_settings_scroll: u16,
     pub editing_prompt: bool,
@@ -336,11 +366,17 @@ pub struct AppState {
     pub refreshing_providers: HashSet<String>,
     pub diff_left_idx: usize,
     pub diff_right_idx: usize,
+    pub diff_focus_side: u8,
+    pub diff_scroll: u16,
+    pub graph_focused: bool,
+    pub graph_selected_idx: usize,
     pub waterfall_sort: WaterfallSortField,
     pub waterfall_desc: bool,
     pub waterfall_selected_idx: usize,
     pub output_scroll: u16,
     pub chat_focus: ChatFocus,
+    pub chat_model_filter: String,
+    pub chat_filtering_models: bool,
     pub chat_target_id: String,
     pub chat_selected_param_idx: usize,
     pub chat_editing_param: bool,
@@ -353,6 +389,11 @@ pub struct AppState {
     pub chat_running: bool,
     pub chat_active_assistant_idx: Option<usize>,
     pub chat_last_result: Option<ModelRunResult>,
+    pub import_dialog_open: bool,
+    pub import_dialog_input: String,
+    pub import_dialog_files: Vec<PathBuf>,
+    pub import_dialog_selected_idx: usize,
+    pub import_dialog_error: Option<String>,
     pub layout_zones: UiLayoutZones,
     pub results: HashMap<String, ModelRunResult>,
     pub history: Vec<BenchmarkRunRecord>,
@@ -394,6 +435,8 @@ impl AppState {
             config_path,
             config_dirty: !from_disk,
             active_tab: ActiveTab::PromptSuites,
+            prompt_focus: PromptFocus::Suites,
+            responses_focus: ResponsesFocus::Targets,
             config_focus: ConfigFocus::Providers,
             config_settings_scroll: 0,
             editing_prompt: false,
@@ -410,11 +453,17 @@ impl AppState {
             refreshing_providers: HashSet::new(),
             diff_left_idx: 0,
             diff_right_idx: 1,
+            diff_focus_side: 0,
+            diff_scroll: 0,
+            graph_focused: false,
+            graph_selected_idx: 0,
             waterfall_sort: WaterfallSortField::Order,
             waterfall_desc: false,
             waterfall_selected_idx: 0,
             output_scroll: 0,
             chat_focus: ChatFocus::Params,
+            chat_model_filter: String::new(),
+            chat_filtering_models: false,
             chat_target_id: default_chat_target,
             chat_selected_param_idx: 0,
             chat_editing_param: false,
@@ -431,6 +480,11 @@ impl AppState {
             chat_running: false,
             chat_active_assistant_idx: None,
             chat_last_result: None,
+            import_dialog_open: false,
+            import_dialog_input: String::new(),
+            import_dialog_files: Vec::new(),
+            import_dialog_selected_idx: 0,
+            import_dialog_error: None,
             layout_zones: UiLayoutZones::default(),
             results: HashMap::new(),
             history,
@@ -480,12 +534,53 @@ impl AppState {
         }
     }
 
+    /// Returns indices into `self.config.targets` matching `self.chat_model_filter`
+    /// across model name, provider id, and provider display name.
+    pub fn filtered_chat_target_indices(&self) -> Vec<usize> {
+        let query = self.chat_model_filter.trim().to_lowercase();
+        self.config
+            .targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                if query.is_empty() {
+                    return true;
+                }
+                let provider_name = self
+                    .config
+                    .find_provider(&t.provider_id)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("");
+                t.model.to_lowercase().contains(&query)
+                    || t.provider_id.to_lowercase().contains(&query)
+                    || provider_name.to_lowercase().contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn sync_chat_target_with_filter(&mut self) {
+        let filtered = self.filtered_chat_target_indices();
+        if filtered.is_empty() {
+            return;
+        }
+        let still_matches = filtered
+            .iter()
+            .any(|&idx| self.config.targets.get(idx).map(|t| t.id == self.chat_target_id).unwrap_or(false));
+        if !still_matches {
+            if let Some(first_target) = self.config.targets.get(filtered[0]) {
+                self.chat_target_id = first_target.id.clone();
+            }
+        }
+    }
+
     fn cycle_config_canvas(&mut self) {
         self.config_focus = match self.config_focus {
             ConfigFocus::Providers => ConfigFocus::Models,
             ConfigFocus::Models => ConfigFocus::ModelFilter,
             ConfigFocus::ModelFilter => ConfigFocus::Subgroups,
-            ConfigFocus::Subgroups => ConfigFocus::Providers,
+            ConfigFocus::Subgroups => ConfigFocus::Settings,
+            ConfigFocus::Settings => ConfigFocus::Providers,
         };
         if self.config_focus == ConfigFocus::Models {
             self.clamp_model_selection();
@@ -984,7 +1079,9 @@ impl AppState {
 
     pub fn refresh_selected_provider(&mut self) {
         let provider_opt = match self.config_focus {
-            ConfigFocus::Providers => self.config.providers.get(self.selected_provider_idx).cloned(),
+            ConfigFocus::Providers | ConfigFocus::Settings => {
+                self.config.providers.get(self.selected_provider_idx).cloned()
+            }
             ConfigFocus::Models | ConfigFocus::ModelFilter => {
                 let filtered = self.filtered_target_indices();
                 filtered
@@ -1101,24 +1198,190 @@ impl AppState {
         Ok(count)
     }
 
-    pub fn import_latest_results(&mut self) {
-        let export_dir = PathBuf::from("exports");
-        match load_latest_export(&export_dir) {
-            Ok((path, record)) => {
-                let count = record.results.len();
-                self.apply_imported_record(record);
-                self.status_message =
-                    format!("Imported {} result(s) from {}", count, path.display());
+    pub fn open_import_dialog(&mut self) {
+        self.import_dialog_files = discover_json_files(&[]);
+        self.import_dialog_input.clear();
+        self.import_dialog_selected_idx = 0;
+        self.import_dialog_error = None;
+        self.import_dialog_open = true;
+        self.status_message = format!(
+            "Import JSON dialog opened ({} .json file(s) found — select file or enter path)",
+            self.import_dialog_files.len()
+        );
+    }
+
+    pub fn refresh_import_dialog_files(&mut self) {
+        let mut extras = Vec::new();
+        let typed = self.import_dialog_input.trim();
+        if !typed.is_empty() {
+            let expanded = expand_user_path(typed);
+            if expanded.is_dir() {
+                extras.push(expanded);
+            } else if let Some(parent) = expanded.parent() {
+                if parent.is_dir() {
+                    extras.push(parent.to_path_buf());
+                }
             }
-            Err(err) => {
-                self.status_message = format!("Import JSON failed: {}", err);
+        }
+        self.import_dialog_files = discover_json_files(&extras);
+        self.import_dialog_selected_idx = 0;
+        self.import_dialog_error = None;
+    }
+
+    pub fn filtered_import_files(&self) -> Vec<PathBuf> {
+        let query = self.import_dialog_input.trim().to_ascii_lowercase();
+        if query.is_empty() {
+            return self.import_dialog_files.clone();
+        }
+        self.import_dialog_files
+            .iter()
+            .filter(|p| p.to_string_lossy().to_ascii_lowercase().contains(&query))
+            .cloned()
+            .collect()
+    }
+
+    pub fn commit_import_dialog(&mut self) {
+        let typed = self.import_dialog_input.trim().to_string();
+        if !typed.is_empty() {
+            let expanded = expand_user_path(&typed);
+            if expanded.is_dir() {
+                self.import_dialog_files = discover_json_files(&[expanded.clone()]);
+                self.import_dialog_selected_idx = 0;
+                self.import_dialog_error = None;
+                self.import_dialog_input.clear();
+                self.status_message = format!(
+                    "Scanned directory {} ({} .json file(s))",
+                    expanded.display(),
+                    self.import_dialog_files.len()
+                );
+                return;
             }
+            if expanded.is_file() {
+                match import_json_file(&expanded) {
+                    Ok((path, record)) => {
+                        let count = record.results.len();
+                        let title = record.title.clone();
+                        self.apply_imported_record(record);
+                        self.import_dialog_open = false;
+                        self.import_dialog_error = None;
+                        self.status_message = format!(
+                            "Imported \"{}\" ({} result(s)) from {}",
+                            title,
+                            count,
+                            path.display()
+                        );
+                    }
+                    Err(err) => {
+                        let msg = format!("Import failed: {}", err);
+                        self.import_dialog_error = Some(msg.clone());
+                        self.status_message = msg;
+                    }
+                }
+                return;
+            }
+        }
+
+        let filtered = self.filtered_import_files();
+        if let Some(chosen) = filtered
+            .get(
+                self.import_dialog_selected_idx
+                    .min(filtered.len().saturating_sub(1)),
+            )
+            .cloned()
+        {
+            match import_json_file(&chosen) {
+                Ok((path, record)) => {
+                    let count = record.results.len();
+                    let title = record.title.clone();
+                    self.apply_imported_record(record);
+                    self.import_dialog_open = false;
+                    self.import_dialog_error = None;
+                    self.status_message = format!(
+                        "Imported \"{}\" ({} result(s)) from {}",
+                        title,
+                        count,
+                        path.display()
+                    );
+                }
+                Err(err) => {
+                    let msg = format!("Import failed: {}", err);
+                    self.import_dialog_error = Some(msg.clone());
+                    self.status_message = msg;
+                }
+            }
+        } else if !typed.is_empty() {
+            let msg = format!("File not found: {}", typed);
+            self.import_dialog_error = Some(msg.clone());
+            self.status_message = msg;
+        } else {
+            let msg = "No JSON file selected. Type a path (e.g. ./exports/run.json) or Rescan."
+                .to_string();
+            self.import_dialog_error = Some(msg.clone());
+            self.status_message = msg;
         }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
+            return;
+        }
+
+        if self.import_dialog_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.import_dialog_open = false;
+                    self.import_dialog_error = None;
+                    self.status_message = "Import JSON cancelled.".to_string();
+                }
+                KeyCode::Enter => {
+                    self.commit_import_dialog();
+                }
+                KeyCode::Up => {
+                    self.import_dialog_selected_idx =
+                        self.import_dialog_selected_idx.saturating_sub(1);
+                }
+                KeyCode::Down => {
+                    let len = self.filtered_import_files().len();
+                    if len > 0 && self.import_dialog_selected_idx + 1 < len {
+                        self.import_dialog_selected_idx += 1;
+                    }
+                }
+                KeyCode::Tab => {
+                    let filtered = self.filtered_import_files();
+                    if let Some(chosen) = filtered
+                        .get(
+                            self.import_dialog_selected_idx
+                                .min(filtered.len().saturating_sub(1)),
+                        )
+                    {
+                        self.import_dialog_input = chosen.to_string_lossy().to_string();
+                        self.import_dialog_error = None;
+                    }
+                }
+                KeyCode::F(5) => {
+                    self.refresh_import_dialog_files();
+                }
+                KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.refresh_import_dialog_files();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.import_dialog_input.clear();
+                    self.import_dialog_selected_idx = 0;
+                    self.import_dialog_error = None;
+                }
+                KeyCode::Backspace => {
+                    self.import_dialog_input.pop();
+                    self.import_dialog_selected_idx = 0;
+                    self.import_dialog_error = None;
+                }
+                KeyCode::Char(c) => {
+                    self.import_dialog_input.push(c);
+                    self.import_dialog_selected_idx = 0;
+                    self.import_dialog_error = None;
+                }
+                _ => {}
+            }
             return;
         }
 
@@ -1235,6 +1498,89 @@ impl AppState {
             }
         }
 
+        if self.active_tab == ActiveTab::Chat && self.chat_filtering_models {
+            match key.code {
+                KeyCode::BackTab => {
+                    self.chat_filtering_models = false;
+                    self.cycle_chat_focus();
+                    return;
+                }
+                KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    self.chat_filtering_models = false;
+                    self.cycle_chat_focus();
+                    return;
+                }
+                KeyCode::Tab => {
+                    self.chat_filtering_models = false;
+                    self.active_tab = self.active_tab.next();
+                    return;
+                }
+                KeyCode::Esc => {
+                    if !self.chat_model_filter.is_empty() {
+                        self.chat_model_filter.clear();
+                        self.sync_chat_target_with_filter();
+                    }
+                    self.chat_filtering_models = false;
+                    self.chat_focus = ChatFocus::Params;
+                    self.status_message = "Cleared chat model filter.".to_string();
+                    return;
+                }
+                KeyCode::Enter | KeyCode::Down | KeyCode::Up => {
+                    self.chat_filtering_models = false;
+                    self.chat_focus = ChatFocus::Params;
+                    self.chat_selected_param_idx = 0;
+                    self.sync_chat_target_with_filter();
+                    let matched = self.filtered_chat_target_indices().len();
+                    let cur = self
+                        .active_chat_target()
+                        .map(|t| t.model.clone())
+                        .unwrap_or_else(|| "<none>".to_string());
+                    self.status_message = if self.chat_model_filter.trim().is_empty() {
+                        format!("Selected target model: {}", cur)
+                    } else {
+                        format!(
+                            "Model filter \"{}\" ({} match(es)) · Target: {}",
+                            self.chat_model_filter.trim(),
+                            matched,
+                            cur
+                        )
+                    };
+                    return;
+                }
+                KeyCode::Backspace => {
+                    self.chat_model_filter.pop();
+                    self.sync_chat_target_with_filter();
+                    let matched = self.filtered_chat_target_indices().len();
+                    self.status_message = format!(
+                        "Chat model filter: \"{}\" ({} match(es))",
+                        self.chat_model_filter, matched
+                    );
+                    return;
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.chat_model_filter.clear();
+                    self.sync_chat_target_with_filter();
+                    self.status_message = "Chat model filter cleared.".to_string();
+                    return;
+                }
+                KeyCode::Char(c) => {
+                    self.chat_model_filter.push(c);
+                    self.sync_chat_target_with_filter();
+                    let matched = self.filtered_chat_target_indices().len();
+                    let cur = self
+                        .active_chat_target()
+                        .map(|t| t.model.clone())
+                        .unwrap_or_else(|| "<none>".to_string());
+                    self.status_message = format!(
+                        "Chat model filter: \"{}\" ({} match(es) -> {})",
+                        self.chat_model_filter, matched, cur
+                    );
+                    return;
+                }
+                _ => return,
+            }
+        }
+
         if self.active_tab == ActiveTab::Chat && self.chat_adding_param {
             match key.code {
                 KeyCode::Esc => {
@@ -1343,7 +1689,7 @@ impl AppState {
                 self.begin_edit_chat_param();
             }
             KeyCode::Char('e') => self.export_results(),
-            KeyCode::Char('L') => self.import_latest_results(),
+            KeyCode::Char('L') => self.open_import_dialog(),
             KeyCode::Char('z') => self.load_ping_probe(),
             KeyCode::Char('g') if self.active_tab == ActiveTab::PromptSuites => {
                 self.load_ping_probe();
@@ -1403,6 +1749,15 @@ impl AppState {
                 self.status_message =
                     "Filtering models (type query, Enter/Down for list, Esc clear)".to_string();
             }
+            KeyCode::Char('/') if self.active_tab == ActiveTab::Chat => {
+                self.chat_filtering_models = true;
+                self.chat_focus = ChatFocus::Params;
+                self.chat_selected_param_idx = 0;
+                self.chat_editing_composer = false;
+                self.status_message =
+                    "Filtering chat models (type model name, Enter/↓ select, Esc clear)"
+                        .to_string();
+            }
             KeyCode::Up
                 if self.active_tab == ActiveTab::Responses
                     && key.modifiers.contains(KeyModifiers::SHIFT) =>
@@ -1430,7 +1785,7 @@ impl AppState {
             KeyCode::PageDown if self.active_tab == ActiveTab::Chat => {
                 let max_idx = self.chat_config_rows().len().saturating_sub(1);
                 match self.chat_focus {
-                    ChatFocus::Params => {
+                    ChatFocus::Params | ChatFocus::Inspector => {
                         self.chat_selected_param_idx = (self.chat_selected_param_idx + 5).min(max_idx);
                     }
                     _ => {
@@ -1440,7 +1795,7 @@ impl AppState {
             }
             KeyCode::PageUp if self.active_tab == ActiveTab::Chat => {
                 match self.chat_focus {
-                    ChatFocus::Params => {
+                    ChatFocus::Params | ChatFocus::Inspector => {
                         self.chat_selected_param_idx = self.chat_selected_param_idx.saturating_sub(5);
                     }
                     _ => {
@@ -1467,14 +1822,14 @@ impl AppState {
             }
             KeyCode::Enter
                 if self.active_tab == ActiveTab::Chat
-                    && self.chat_focus == ChatFocus::Params
+                    && matches!(self.chat_focus, ChatFocus::Params | ChatFocus::Inspector)
                     && key.modifiers.contains(KeyModifiers::SHIFT) =>
             {
                 self.step_chat_param(-1);
             }
             KeyCode::Enter if self.active_tab == ActiveTab::Chat => {
                 match self.chat_focus {
-                    ChatFocus::Params => self.begin_edit_chat_param(),
+                    ChatFocus::Params | ChatFocus::Inspector => self.begin_edit_chat_param(),
                     ChatFocus::Messages => {
                         self.chat_focus = ChatFocus::Composer;
                         self.chat_editing_composer = true;
@@ -1485,22 +1840,26 @@ impl AppState {
             }
             KeyCode::Char(' ') => self.activate_selected(),
             KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Char('+')
-                if self.active_tab == ActiveTab::Chat && self.chat_focus == ChatFocus::Params =>
+                if self.active_tab == ActiveTab::Chat
+                    && matches!(self.chat_focus, ChatFocus::Params | ChatFocus::Inspector) =>
             {
                 self.start_add_chat_param();
             }
             KeyCode::Delete | KeyCode::Backspace
-                if self.active_tab == ActiveTab::Chat && self.chat_focus == ChatFocus::Params =>
+                if self.active_tab == ActiveTab::Chat
+                    && matches!(self.chat_focus, ChatFocus::Params | ChatFocus::Inspector) =>
             {
                 self.remove_selected_custom_chat_param();
             }
             KeyCode::Left | KeyCode::Char('-') | KeyCode::Char('h')
-                if self.active_tab == ActiveTab::Chat && self.chat_focus == ChatFocus::Params =>
+                if self.active_tab == ActiveTab::Chat
+                    && matches!(self.chat_focus, ChatFocus::Params | ChatFocus::Inspector) =>
             {
                 self.step_chat_param(-1);
             }
             KeyCode::Right | KeyCode::Char('=') | KeyCode::Char('l')
-                if self.active_tab == ActiveTab::Chat && self.chat_focus == ChatFocus::Params =>
+                if self.active_tab == ActiveTab::Chat
+                    && matches!(self.chat_focus, ChatFocus::Params | ChatFocus::Inspector) =>
             {
                 self.step_chat_param(1);
             }
@@ -1520,6 +1879,14 @@ impl AppState {
                 self.status_message = format!(
                     "Endpoint Type: {}",
                     self.config.execution.endpoint_type.label()
+                );
+            }
+            KeyCode::Char('w') | KeyCode::Char('W') if self.active_tab == ActiveTab::ConfigEditor => {
+                self.config.execution.web_search = self.config.execution.web_search.next();
+                self.config_dirty = true;
+                self.status_message = format!(
+                    "Web Search: {}",
+                    self.config.execution.web_search.label()
                 );
             }
             KeyCode::Char('-') if self.active_tab == ActiveTab::ConfigEditor => {
@@ -1657,6 +2024,10 @@ impl AppState {
                 self.selected_suite_idx = self.selected_suite_idx.saturating_sub(1);
             }
             ActiveTab::Responses => {
+                if self.responses_focus == ResponsesFocus::Output {
+                    self.output_scroll = self.output_scroll.saturating_sub(2);
+                    return;
+                }
                 let len = self.ordered_results().len();
                 if self.selected_result_idx >= len && len > 0 {
                     self.selected_result_idx = len - 1;
@@ -1671,6 +2042,19 @@ impl AppState {
             ActiveTab::Waterfall => {
                 self.waterfall_selected_idx = self.waterfall_selected_idx.saturating_sub(1);
             }
+            ActiveTab::DiffCompare => {
+                self.diff_scroll = self.diff_scroll.saturating_sub(2);
+            }
+            ActiveTab::CapabilityGraph => {
+                let points_len = self
+                    .ordered_results()
+                    .iter()
+                    .filter(|r| r.status == RunStatus::Completed || r.completion_tokens > 0)
+                    .count();
+                if points_len > 0 {
+                    self.graph_selected_idx = self.graph_selected_idx.saturating_sub(1);
+                }
+            }
             ActiveTab::ConfigEditor => match self.config_focus {
                 ConfigFocus::Providers => {
                     self.selected_provider_idx = self.selected_provider_idx.saturating_sub(1);
@@ -1684,16 +2068,18 @@ impl AppState {
                 ConfigFocus::Subgroups => {
                     self.selected_subgroup_idx = self.selected_subgroup_idx.saturating_sub(1);
                 }
+                ConfigFocus::Settings => {
+                    self.config_settings_scroll = self.config_settings_scroll.saturating_sub(2);
+                }
             },
             ActiveTab::Chat => match self.chat_focus {
-                ChatFocus::Params => {
+                ChatFocus::Params | ChatFocus::Inspector => {
                     self.chat_selected_param_idx = self.chat_selected_param_idx.saturating_sub(1);
                 }
                 ChatFocus::Messages | ChatFocus::Composer => {
                     self.chat_scroll = self.chat_scroll.saturating_sub(2);
                 }
             },
-            _ => {}
         }
     }
 
@@ -1705,6 +2091,10 @@ impl AppState {
                 }
             }
             ActiveTab::Responses => {
+                if self.responses_focus == ResponsesFocus::Output {
+                    self.output_scroll = self.output_scroll.saturating_add(2);
+                    return;
+                }
                 let len = self.ordered_results().len();
                 if len > 0 && self.selected_result_idx + 1 < len {
                     self.selected_result_idx += 1;
@@ -1715,6 +2105,19 @@ impl AppState {
                 let len = self.ordered_results().len();
                 if len > 0 && self.waterfall_selected_idx + 1 < len {
                     self.waterfall_selected_idx += 1;
+                }
+            }
+            ActiveTab::DiffCompare => {
+                self.diff_scroll = self.diff_scroll.saturating_add(2);
+            }
+            ActiveTab::CapabilityGraph => {
+                let points_len = self
+                    .ordered_results()
+                    .iter()
+                    .filter(|r| r.status == RunStatus::Completed || r.completion_tokens > 0)
+                    .count();
+                if points_len > 0 && self.graph_selected_idx + 1 < points_len {
+                    self.graph_selected_idx += 1;
                 }
             }
             ActiveTab::ConfigEditor => match self.config_focus {
@@ -1738,9 +2141,12 @@ impl AppState {
                         self.selected_subgroup_idx += 1;
                     }
                 }
+                ConfigFocus::Settings => {
+                    self.config_settings_scroll = self.config_settings_scroll.saturating_add(2);
+                }
             },
             ActiveTab::Chat => match self.chat_focus {
-                ChatFocus::Params => {
+                ChatFocus::Params | ChatFocus::Inspector => {
                     let max_idx = self.chat_config_rows().len().saturating_sub(1);
                     if self.chat_selected_param_idx < max_idx {
                         self.chat_selected_param_idx += 1;
@@ -1750,7 +2156,6 @@ impl AppState {
                     self.chat_scroll = self.chat_scroll.saturating_add(2);
                 }
             },
-            _ => {}
         }
     }
 
@@ -1817,9 +2222,13 @@ impl AppState {
                         }
                     }
                 }
+                ConfigFocus::Settings => {
+                    self.config.execution.mode = self.config.execution.mode.toggle();
+                    self.config_dirty = true;
+                }
             },
             ActiveTab::Chat => {
-                if self.chat_focus == ChatFocus::Params {
+                if matches!(self.chat_focus, ChatFocus::Params | ChatFocus::Inspector) {
                     self.toggle_chat_row_activation();
                 }
             }
@@ -1858,8 +2267,10 @@ impl AppState {
     }
 
     fn cycle_chat_focus(&mut self) {
+        self.chat_filtering_models = false;
         self.chat_focus = match self.chat_focus {
-            ChatFocus::Params => ChatFocus::Messages,
+            ChatFocus::Params => ChatFocus::Inspector,
+            ChatFocus::Inspector => ChatFocus::Messages,
             ChatFocus::Messages => ChatFocus::Composer,
             ChatFocus::Composer => ChatFocus::Params,
         };
@@ -1895,6 +2306,7 @@ impl AppState {
             ChatParamField::TopP => Some(act.top_p),
             ChatParamField::MaxTokens => Some(act.max_tokens),
             ChatParamField::Seed => Some(act.seed),
+            ChatParamField::WebSearch => Some(act.web_search),
             ChatParamField::TtsVoice => Some(act.tts_voice),
             ChatParamField::SystemPromptEnabled => Some(self.config.system_prompt.enabled),
             ChatParamField::EndpointFilesCount => Some(act.endpoint_files),
@@ -1951,6 +2363,10 @@ impl AppState {
                     ChatParamField::Seed => {
                         act.seed = !act.seed;
                         act.seed
+                    }
+                    ChatParamField::WebSearch => {
+                        act.web_search = !act.web_search;
+                        act.web_search
                     }
                     ChatParamField::TtsVoice => {
                         act.tts_voice = !act.tts_voice;
@@ -2044,9 +2460,32 @@ impl AppState {
         let target_opt = self.active_chat_target();
         let provider_opt = target_opt.and_then(|t| self.config.find_provider(&t.provider_id));
         match field {
-            ChatParamField::TargetModel => target_opt
-                .map(|t| t.model.clone())
-                .unwrap_or_else(|| "<none>".to_string()),
+            ChatParamField::TargetModel => {
+                let filtered = self.filtered_chat_target_indices();
+                if self.chat_model_filter.trim().is_empty() {
+                    target_opt
+                        .map(|t| t.model.clone())
+                        .unwrap_or_else(|| "<none>".to_string())
+                } else if filtered.is_empty() {
+                    "<0 matches> (Esc to clear)".to_string()
+                } else {
+                    let cur_model = target_opt
+                        .map(|t| t.model.clone())
+                        .unwrap_or_else(|| "<none>".to_string());
+                    let cur_pos = target_opt
+                        .and_then(|t| {
+                            filtered.iter().position(|&idx| {
+                                self.config
+                                    .targets
+                                    .get(idx)
+                                    .map(|cand| cand.id == t.id)
+                                    .unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(0);
+                    format!("{} [{}/{}]", cur_model, cur_pos + 1, filtered.len())
+                }
+            }
             ChatParamField::ProviderName => provider_opt
                 .map(|p| format!("{} ({})", p.name, p.id))
                 .unwrap_or_else(|| "<none>".to_string()),
@@ -2108,6 +2547,7 @@ impl AppState {
                 .seed
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| "<none>".to_string()),
+            ChatParamField::WebSearch => self.config.execution.web_search.label().to_string(),
             ChatParamField::TtsVoice => self.config.execution.tts_voice.clone(),
             ChatParamField::SystemPromptEnabled => self.config.system_prompt.enabled.to_string(),
             ChatParamField::SystemPersona => self
@@ -2405,22 +2845,34 @@ impl AppState {
 
         match field {
             ChatParamField::TargetModel => {
-                if !self.config.targets.is_empty() {
-                    let cur = self
-                        .config
-                        .targets
-                        .iter()
-                        .position(|t| t.id == target_id)
-                        .unwrap_or(0);
-                    let len = self.config.targets.len();
-                    let next = if dir >= 0 {
-                        (cur + 1) % len
-                    } else if cur == 0 {
-                        len - 1
-                    } else {
-                        cur - 1
-                    };
-                    self.chat_target_id = self.config.targets[next].id.clone();
+                let filtered = self.filtered_chat_target_indices();
+                if filtered.is_empty() {
+                    self.status_message = format!(
+                        "No models match filter \"{}\" (press '/' or Esc to clear)",
+                        self.chat_model_filter.trim()
+                    );
+                    return;
+                }
+                let cur = filtered
+                    .iter()
+                    .position(|&idx| {
+                        self.config
+                            .targets
+                            .get(idx)
+                            .map(|t| t.id == target_id)
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(0);
+                let len = filtered.len();
+                let next_pos = if dir >= 0 {
+                    (cur + 1) % len
+                } else if cur == 0 {
+                    len - 1
+                } else {
+                    cur - 1
+                };
+                if let Some(next_target) = self.config.targets.get(filtered[next_pos]) {
+                    self.chat_target_id = next_target.id.clone();
                 }
             }
             ChatParamField::ProviderName => {
@@ -2501,6 +2953,18 @@ impl AppState {
                     (Some(v), false) => Some(v - 1),
                 };
                 self.config.execution.seed = next;
+                self.config_dirty = true;
+            }
+            ChatParamField::WebSearch => {
+                let next = if dir >= 0 {
+                    self.config.execution.web_search.next()
+                } else {
+                    self.config.execution.web_search.prev()
+                };
+                self.config.execution.web_search = next;
+                if next != WebSearchMode::None {
+                    self.config.execution.active_params.web_search = true;
+                }
                 self.config_dirty = true;
             }
             ChatParamField::SystemPromptEnabled => {
@@ -2800,6 +3264,36 @@ impl AppState {
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                if self.import_dialog_open {
+                    if !self.layout_zones.import_dialog_area.contains(pos) {
+                        self.import_dialog_open = false;
+                        self.import_dialog_error = None;
+                        self.status_message = "Import JSON cancelled.".to_string();
+                        return;
+                    }
+                    if let Some(idx) = Self::inner_list_row(
+                        self.layout_zones.import_dialog_list_area,
+                        col,
+                        row,
+                        self.layout_zones.import_dialog_list_offset,
+                    ) {
+                        let filtered = self.filtered_import_files();
+                        if idx < filtered.len() {
+                            if self.import_dialog_selected_idx == idx {
+                                self.commit_import_dialog();
+                            } else {
+                                self.import_dialog_selected_idx = idx;
+                                self.import_dialog_error = None;
+                                self.status_message = format!(
+                                    "Selected {} (click again or Enter to import)",
+                                    filtered[idx].display()
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+
                 if self.editing_prompt
                     && (self.active_tab != ActiveTab::PromptSuites
                         || !self.layout_zones.prompt_active_area.contains(pos))
@@ -2841,6 +3335,7 @@ impl AppState {
                             row,
                             self.layout_zones.prompt_suites_offset,
                         ) {
+                            self.prompt_focus = PromptFocus::Suites;
                             if idx < PROMPT_SUITES.len() {
                                 if self.selected_suite_idx == idx {
                                     self.activate_selected();
@@ -2854,12 +3349,16 @@ impl AppState {
                                     }
                                 }
                             }
+                        } else if self.layout_zones.prompt_suites_area.contains(pos) {
+                            self.prompt_focus = PromptFocus::Suites;
                         } else if self.layout_zones.prompt_active_area.contains(pos) {
+                            self.prompt_focus = PromptFocus::ActivePrompt;
                             self.editing_prompt = true;
                             self.status_message =
                                 "Editing prompt (press Esc or click outside when done)"
                                     .to_string();
                         } else if self.layout_zones.prompt_preview_area.contains(pos) {
+                            self.prompt_focus = PromptFocus::Preview;
                             self.activate_selected();
                         }
                     }
@@ -2870,11 +3369,19 @@ impl AppState {
                             row,
                             self.layout_zones.responses_targets_offset,
                         ) {
+                            self.responses_focus = ResponsesFocus::Targets;
                             let len = self.ordered_results().len();
                             if idx < len {
                                 self.selected_result_idx = idx;
                                 self.output_scroll = 0;
                             }
+                        } else if self.layout_zones.responses_targets_area.contains(pos) {
+                            self.responses_focus = ResponsesFocus::Targets;
+                        } else if self.layout_zones.responses_output_area.contains(pos) {
+                            self.responses_focus = ResponsesFocus::Output;
+                            self.status_message =
+                                "Focused Response output canvas (↑/↓ / Shift+↑/↓ / Wheel to scroll)"
+                                    .to_string();
                         }
                     }
                     ActiveTab::Waterfall => {
@@ -2943,17 +3450,29 @@ impl AppState {
                             let mid_x = self.layout_zones.diff_area.x
                                 + self.layout_zones.diff_area.width / 2;
                             if col < mid_x {
+                                self.diff_focus_side = 0;
                                 self.diff_left_idx = (self.diff_left_idx + 1) % len;
                             } else {
+                                self.diff_focus_side = 1;
                                 self.diff_right_idx = (self.diff_right_idx + 1) % len;
                             }
+                            self.status_message = format!(
+                                "Focused Diff {} side (Wheel/↑/↓ scroll)",
+                                if self.diff_focus_side == 0 {
+                                    "Left (A)"
+                                } else {
+                                    "Right (B)"
+                                }
+                            );
                         }
                     }
                     ActiveTab::ConfigEditor => {
                         if self.layout_zones.config_settings_area.contains(pos) {
+                            self.config_focus = ConfigFocus::Settings;
                             let area = self.layout_zones.config_settings_area;
                             if row > area.y && row < area.y.saturating_add(area.height - 1) {
-                                let rel_row = row - (area.y + 1);
+                                let rel_row =
+                                    (row - (area.y + 1)) + self.config_settings_scroll;
                                 match rel_row {
                                     2 => {
                                         self.config.execution.mode = match self.config.execution.mode {
@@ -2992,10 +3511,20 @@ impl AppState {
                                         }
                                     }
                                     6 => {
-                                        self.config.ui.theme = self.config.ui.theme.next();
-                                        self.config_dirty = true;
-                                        self.status_message =
-                                            format!("Theme: {}", self.config.ui.theme.label());
+                                        if col < area.x + area.width / 2 {
+                                            self.config.ui.theme = self.config.ui.theme.next();
+                                            self.config_dirty = true;
+                                            self.status_message =
+                                                format!("Theme: {}", self.config.ui.theme.label());
+                                        } else {
+                                            self.config.execution.web_search =
+                                                self.config.execution.web_search.next();
+                                            self.config_dirty = true;
+                                            self.status_message = format!(
+                                                "Web Search: {}",
+                                                self.config.execution.web_search.label()
+                                            );
+                                        }
                                     }
                                     7 => {
                                         self.config.execution.endpoint_type =
@@ -3016,7 +3545,7 @@ impl AppState {
                                                 self.config.execution.randomize_order
                                             );
                                         } else {
-                                            self.import_latest_results();
+                                            self.open_import_dialog();
                                         }
                                     }
                                     _ => {}
@@ -3099,14 +3628,52 @@ impl AppState {
                             }
                         }
                     }
-                    ActiveTab::CapabilityGraph => {}
+                    ActiveTab::CapabilityGraph => {
+                        if self.layout_zones.graph_area.contains(pos) {
+                            self.graph_focused = true;
+                            let points: Vec<&ModelRunResult> = self
+                                .ordered_results()
+                                .into_iter()
+                                .filter(|r| {
+                                    r.status == RunStatus::Completed || r.completion_tokens > 0
+                                })
+                                .collect();
+                            if !points.is_empty() {
+                                self.graph_selected_idx =
+                                    (self.graph_selected_idx + 1) % points.len();
+                                let pt = points[self.graph_selected_idx];
+                                let ttfb = pt.timing.ttfb_ms.unwrap_or(pt.timing.total_ms);
+                                self.status_message = format!(
+                                    "Graph selected [{}/{}]: {} · TTFB {:.0}ms · {:.1} t/s",
+                                    self.graph_selected_idx + 1,
+                                    points.len(),
+                                    pt.model_name,
+                                    ttfb,
+                                    pt.tokens_per_sec
+                                );
+                            } else {
+                                self.status_message =
+                                    "Focused XY Capability Graph (run benchmark to inspect points)"
+                                        .to_string();
+                            }
+                        }
+                    }
                     ActiveTab::Chat => {
                         if self.chat_editing_param || self.chat_adding_param {
                             self.chat_editing_param = false;
                             self.chat_adding_param = false;
                             self.chat_param_input.clear();
                         }
-                        if self.layout_zones.chat_params_area.contains(pos) {
+                        if self.layout_zones.chat_filter_area.contains(pos) {
+                            self.chat_focus = ChatFocus::Params;
+                            self.chat_filtering_models = true;
+                            self.chat_selected_param_idx = 0;
+                            self.chat_editing_composer = false;
+                            self.status_message =
+                                "Filtering chat models (type model name, Enter/↓ select, Esc clear)"
+                                    .to_string();
+                        } else if self.layout_zones.chat_params_area.contains(pos) {
+                            self.chat_filtering_models = false;
                             let was_params = self.chat_focus == ChatFocus::Params;
                             self.chat_focus = ChatFocus::Params;
                             self.chat_editing_composer = false;
@@ -3155,10 +3722,24 @@ impl AppState {
                                     }
                                 }
                             }
+                        } else if self.layout_zones.chat_inspector_area.contains(pos) {
+                            self.chat_filtering_models = false;
+                            let was_inspector = self.chat_focus == ChatFocus::Inspector;
+                            self.chat_focus = ChatFocus::Inspector;
+                            self.chat_editing_composer = false;
+                            if was_inspector {
+                                self.begin_edit_chat_param();
+                            } else {
+                                self.status_message =
+                                    "Focused Parameter Inspector (Enter/click again to edit, Space to toggle)"
+                                        .to_string();
+                            }
                         } else if self.layout_zones.chat_messages_area.contains(pos) {
+                            self.chat_filtering_models = false;
                             self.chat_focus = ChatFocus::Messages;
                             self.chat_editing_composer = false;
                         } else if self.layout_zones.chat_composer_area.contains(pos) {
+                            self.chat_filtering_models = false;
                             self.chat_focus = ChatFocus::Composer;
                             self.chat_editing_composer = true;
                             self.status_message =
@@ -3170,6 +3751,16 @@ impl AppState {
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let scroll_up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if self.import_dialog_open {
+                    let len = self.filtered_import_files().len();
+                    if scroll_up {
+                        self.import_dialog_selected_idx =
+                            self.import_dialog_selected_idx.saturating_sub(1);
+                    } else if len > 0 && self.import_dialog_selected_idx + 1 < len {
+                        self.import_dialog_selected_idx += 1;
+                    }
+                    return;
+                }
                 if self.layout_zones.header_tabs_area.contains(pos) {
                     self.active_tab = if scroll_up {
                         self.active_tab.prev()
@@ -3180,17 +3771,59 @@ impl AppState {
                 }
 
                 match self.active_tab {
-                    ActiveTab::Responses
-                        if self.layout_zones.responses_output_area.contains(pos) =>
-                    {
+                    ActiveTab::PromptSuites => {
+                        if self.layout_zones.prompt_active_area.contains(pos) {
+                            self.prompt_focus = PromptFocus::ActivePrompt;
+                        } else if self.layout_zones.prompt_preview_area.contains(pos) {
+                            self.prompt_focus = PromptFocus::Preview;
+                        } else if self.layout_zones.prompt_suites_area.contains(pos) {
+                            self.prompt_focus = PromptFocus::Suites;
+                        }
                         if scroll_up {
-                            self.output_scroll = self.output_scroll.saturating_sub(3);
+                            self.navigate_up();
                         } else {
-                            self.output_scroll = self.output_scroll.saturating_add(3);
+                            self.navigate_down();
+                        }
+                    }
+                    ActiveTab::Responses => {
+                        if self.layout_zones.responses_output_area.contains(pos) {
+                            self.responses_focus = ResponsesFocus::Output;
+                            if scroll_up {
+                                self.output_scroll = self.output_scroll.saturating_sub(3);
+                            } else {
+                                self.output_scroll = self.output_scroll.saturating_add(3);
+                            }
+                        } else if self.layout_zones.responses_targets_area.contains(pos) {
+                            self.responses_focus = ResponsesFocus::Targets;
+                            if scroll_up {
+                                self.navigate_up();
+                            } else {
+                                self.navigate_down();
+                            }
+                        }
+                    }
+                    ActiveTab::DiffCompare => {
+                        if self.layout_zones.diff_area.contains(pos) {
+                            if scroll_up {
+                                self.diff_scroll = self.diff_scroll.saturating_sub(3);
+                            } else {
+                                self.diff_scroll = self.diff_scroll.saturating_add(3);
+                            }
+                        }
+                    }
+                    ActiveTab::CapabilityGraph => {
+                        if self.layout_zones.graph_area.contains(pos) {
+                            self.graph_focused = true;
+                            if scroll_up {
+                                self.navigate_up();
+                            } else {
+                                self.navigate_down();
+                            }
                         }
                     }
                     ActiveTab::ConfigEditor => {
                         if self.layout_zones.config_settings_area.contains(pos) {
+                            self.config_focus = ConfigFocus::Settings;
                             if scroll_up {
                                 self.config_settings_scroll =
                                     self.config_settings_scroll.saturating_sub(2);
@@ -3202,6 +3835,8 @@ impl AppState {
                         }
                         if self.layout_zones.config_providers_area.contains(pos) {
                             self.config_focus = ConfigFocus::Providers;
+                        } else if self.layout_zones.config_filter_area.contains(pos) {
+                            self.config_focus = ConfigFocus::ModelFilter;
                         } else if self.layout_zones.config_models_area.contains(pos) {
                             self.config_focus = ConfigFocus::Models;
                             self.clamp_model_selection();
@@ -3215,7 +3850,9 @@ impl AppState {
                         }
                     }
                     ActiveTab::Chat => {
-                        if self.layout_zones.chat_params_area.contains(pos) {
+                        if self.layout_zones.chat_params_area.contains(pos)
+                            || self.layout_zones.chat_inspector_area.contains(pos)
+                        {
                             let max_idx = self.chat_config_rows().len().saturating_sub(1);
                             if scroll_up {
                                 self.chat_selected_param_idx =
@@ -3268,6 +3905,7 @@ mod tests {
             waterfall_table_area: Rect::new(0, 3, 120, 20),
             waterfall_offset: 0,
             diff_area: Rect::new(0, 3, 100, 20),
+            graph_area: Rect::new(0, 3, 100, 20),
             config_settings_area: Rect::new(0, 3, 48, 25),
             config_providers_area: Rect::new(48, 3, 52, 7),
             config_providers_offset: 0,
@@ -3276,10 +3914,15 @@ mod tests {
             config_models_offset: 0,
             config_subgroups_area: Rect::new(48, 22, 52, 6),
             config_subgroups_offset: 0,
-            chat_params_area: Rect::new(0, 3, 42, 20),
+            chat_filter_area: Rect::new(0, 3, 42, 3),
+            chat_params_area: Rect::new(0, 6, 42, 12),
             chat_params_offset: 0,
+            chat_inspector_area: Rect::new(0, 18, 42, 5),
             chat_messages_area: Rect::new(42, 3, 58, 15),
             chat_composer_area: Rect::new(42, 18, 58, 5),
+            import_dialog_area: Rect::new(12, 5, 76, 16),
+            import_dialog_list_area: Rect::new(13, 10, 74, 10),
+            import_dialog_list_offset: 0,
         };
         app
     }
@@ -3664,6 +4307,148 @@ mod tests {
             Some(first_model.as_str())
         );
         assert_eq!(resend_history[2].content, "Turn 2 user");
+    }
+
+    #[test]
+    fn mouse_selects_all_canvases_and_chat_slash_filters_models() {
+        let mut app = test_app();
+
+        // Tab 1: Prompt canvases (Suites, ActivePrompt, Preview)
+        app.active_tab = ActiveTab::PromptSuites;
+        app.handle_mouse(left_click(60, 6));
+        assert_eq!(app.prompt_focus, PromptFocus::ActivePrompt);
+        assert!(app.editing_prompt);
+        app.handle_mouse(left_click(60, 16));
+        assert_eq!(app.prompt_focus, PromptFocus::Preview);
+        assert!(!app.editing_prompt);
+        app.handle_mouse(left_click(10, 8));
+        assert_eq!(app.prompt_focus, PromptFocus::Suites);
+
+        // Tab 2: Responses canvases (Targets, Output)
+        app.active_tab = ActiveTab::Responses;
+        app.handle_mouse(left_click(50, 10));
+        assert_eq!(app.responses_focus, ResponsesFocus::Output);
+        app.handle_mouse(left_click(10, 5));
+        assert_eq!(app.responses_focus, ResponsesFocus::Targets);
+
+        // Tab 4: Diff Compare side selection & wheel scroll
+        app.active_tab = ActiveTab::DiffCompare;
+        app.handle_mouse(left_click(75, 10));
+        assert_eq!(app.diff_focus_side, 1);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 75,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.diff_scroll, 3);
+
+        // Tab 5: Capability Graph canvas focus
+        app.active_tab = ActiveTab::CapabilityGraph;
+        app.handle_mouse(left_click(40, 12));
+        assert!(app.graph_focused);
+
+        // Tab 6: Config Settings canvas focus
+        app.active_tab = ActiveTab::ConfigEditor;
+        app.handle_mouse(left_click(10, 15));
+        assert_eq!(app.config_focus, ConfigFocus::Settings);
+
+        // Tab 7: Chat canvases + '/' model name filter
+        app.active_tab = ActiveTab::Chat;
+        app.handle_mouse(left_click(10, 20)); // chat_inspector_area
+        assert_eq!(app.chat_focus, ChatFocus::Inspector);
+        app.handle_mouse(left_click(50, 10)); // chat_messages_area
+        assert_eq!(app.chat_focus, ChatFocus::Messages);
+        app.handle_mouse(left_click(50, 20)); // chat_composer_area
+        assert_eq!(app.chat_focus, ChatFocus::Composer);
+        app.handle_mouse(left_click(10, 4)); // chat_filter_area
+        assert!(app.chat_filtering_models);
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.chat_filtering_models);
+
+        // Use '/' in 7:Chat to filter models by name
+        let query: String = app.config.targets[1]
+            .model
+            .chars()
+            .take(4)
+            .collect();
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert!(app.chat_filtering_models);
+        for ch in query.chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(app.chat_model_filter, query);
+        let filtered = app.filtered_chat_target_indices();
+        assert!(!filtered.is_empty());
+        assert!(filtered.iter().any(|&i| app.config.targets[i].id == app.chat_target_id));
+
+        // Commit filter input with Enter and cycle within filtered subset
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.chat_filtering_models);
+        assert_eq!(app.chat_focus, ChatFocus::Params);
+        assert_eq!(app.chat_selected_param_idx, 0);
+
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app
+            .filtered_chat_target_indices()
+            .iter()
+            .any(|&i| app.config.targets[i].id == app.chat_target_id));
+    }
+
+    #[test]
+    fn web_search_selector_and_import_json_dialog_work() {
+        let mut app = test_app();
+
+        // 'w' in 6:Config cycles WebSearchMode
+        app.active_tab = ActiveTab::ConfigEditor;
+        assert_eq!(app.config.execution.web_search, WebSearchMode::None);
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+        assert_eq!(app.config.execution.web_search, WebSearchMode::Auto);
+
+        // Chat WebSearch field cycles forward/back and toggles activation
+        let ws_idx = CHAT_PARAM_FIELDS
+            .iter()
+            .position(|f| *f == ChatParamField::WebSearch)
+            .expect("web search field");
+        app.active_tab = ActiveTab::Chat;
+        app.chat_focus = ChatFocus::Params;
+        app.chat_selected_param_idx = ws_idx;
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.config.execution.web_search, WebSearchMode::Low);
+        app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.config.execution.web_search, WebSearchMode::Auto);
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.config.execution.active_params.web_search);
+
+        // Create temp export JSON file and open Import JSON dialog via 'L'
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("benchforge-app-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file_path = dir.join("dialog-test.json");
+        std::fs::write(
+            &file_path,
+            r#"{"id":"dlg-1","title":"Dialog Selected Export","created_at":"2026-11-17T02:00:00Z","prompt":"Web Search Check","results":[]}"#,
+        )
+        .expect("write json");
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+        assert!(app.import_dialog_open);
+        app.import_dialog_files.insert(0, file_path.clone());
+
+        // Esc closes dialog cleanly
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.import_dialog_open);
+
+        // Re-open, type path or filter, and confirm via Enter
+        app.open_import_dialog();
+        assert!(app.import_dialog_open);
+        app.import_dialog_input = file_path.to_string_lossy().to_string();
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.import_dialog_open);
+        assert_eq!(app.run_title, "Dialog Selected Export");
+        assert_eq!(app.prompt, "Web Search Check");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

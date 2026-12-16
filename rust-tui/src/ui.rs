@@ -1,6 +1,6 @@
 use crate::app::{
-    ActiveTab, AppState, ChatConfigRow, ChatFocus, ConfigFocus, UiLayoutZones,
-    WaterfallSortField, TAB_TITLES,
+    ActiveTab, AppState, ChatConfigRow, ChatFocus, ConfigFocus, PromptFocus, ResponsesFocus,
+    UiLayoutZones, WaterfallSortField, TAB_TITLES,
 };
 use crate::config::{ExecutionMode, ThemeId};
 use crate::diff::{compute_token_diff, DiffOp};
@@ -12,7 +12,7 @@ use ratatui::{
     symbols,
     text::{Line, Span},
     widgets::{
-        Axis, Block, Borders, Cell, Chart, Dataset, GraphType, List, ListItem, ListState,
+        Axis, Block, Borders, Cell, Chart, Clear, Dataset, GraphType, List, ListItem, ListState,
         Paragraph, Row, Table, TableState, Tabs, Wrap,
     },
     Frame,
@@ -112,6 +112,10 @@ pub fn draw(frame: &mut Frame, app: &mut AppState) {
     }
 
     draw_footer(frame, app, &pal, chunks[2]);
+
+    if app.import_dialog_open {
+        draw_import_json_dialog(frame, app, &pal);
+    }
 }
 
 fn draw_header(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area: Rect) {
@@ -158,8 +162,14 @@ fn draw_footer(frame: &mut Frame, app: &AppState, pal: &ThemePalette, area: Rect
         ActiveTab::ConfigEditor if app.config_focus == ConfigFocus::Subgroups => {
             "SUBGROUPS: Enter/2xClick Solo · Space/Click [ ] Toggle · g Save New · Del Delete · Shift+Tab Next"
         }
-        ActiveTab::ConfigEditor => "Click/Shift+Tab Panes · / Filter · g Save Subgroup · N Random · L Import JSON · s Save",
+        _ if app.import_dialog_open => {
+            "IMPORT JSON: Type path or filter · ↑/↓/Click Select · Tab Autocomplete · Enter Import · Ctrl+R Rescan · Esc Cancel"
+        }
+        ActiveTab::ConfigEditor => "Click/Shift+Tab Panes · w Web Search · / Filter · g Save Subgroup · N Random · L Import JSON · s Save",
         ActiveTab::DiffCompare => "a / Click Left Baseline · b / Click Right Candidate · r Run · e Export · L Import · q Quit",
+        ActiveTab::Chat if app.chat_filtering_models => {
+            "MODEL FILTER: Type model name · Ctrl+U Clear · Enter/↓ Select Model · Esc Clear & Exit"
+        }
         ActiveTab::Chat if app.chat_adding_param => {
             "ADD PARAM: Type key=value (e.g. presence_penalty=0.2) · Ctrl+U Clear · Enter Add · Esc Cancel"
         }
@@ -169,11 +179,11 @@ fn draw_footer(frame: &mut Frame, app: &AppState, pal: &ThemePalette, area: Rect
         ActiveTab::Chat if app.chat_editing_composer => {
             "COMPOSER: Type message · Shift+Enter Newline · Shift+↑/↓ Scroll · Enter Send · Esc Exit"
         }
-        ActiveTab::Chat if app.chat_focus == ChatFocus::Params => {
-            "7:CHAT PARAMS: Space/[x] Activate · a/+ Add · Enter Next/Edit · Shift+Enter/←/→ Step · i Type · r Send"
+        ActiveTab::Chat if matches!(app.chat_focus, ChatFocus::Params | ChatFocus::Inspector) => {
+            "7:CHAT PARAMS: / Filter Models · Space/[x] Activate · a/+ Add · Enter Next/Edit · Shift+Enter/←/→ Step · i Type · r Send"
         }
         ActiveTab::Chat => {
-            "7:CHAT TRANSCRIPT: ↑/↓/Shift+↑/↓/Wheel Scroll · Shift+Tab Focus · i Type · r Send · c Reset · x Abort"
+            "7:CHAT TRANSCRIPT: / Filter Models · ↑/↓/Shift+↑/↓/Wheel Scroll · Shift+Tab Focus · i Type · r Send · c Reset"
         }
         _ => "Click/1-7 Tabs · Mouse Wheel Scroll · r Run · R Retry · x Abort · s Save Config · e Export · L Import · q Quit",
     };
@@ -225,10 +235,12 @@ fn draw_prompt_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
         })
         .collect();
 
+    let suites_focused = app.prompt_focus == PromptFocus::Suites && !app.editing_prompt;
     let suite_list = List::new(items).block(
         Block::default()
             .borders(Borders::ALL)
             .title(" Prompt Test Suites (Systems & Reasoning + Classic + HTML + Tools/Search/MCP) ")
+            .border_style(Style::default().fg(if suites_focused { pal.accent } else { pal.muted }))
             .style(Style::default().bg(pal.surface).fg(pal.text)),
     );
     let mut suite_state = ListState::default().with_selected(Some(app.selected_suite_idx));
@@ -241,11 +253,12 @@ fn draw_prompt_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(cols[1]);
 
+    let active_focused = app.editing_prompt || app.prompt_focus == PromptFocus::ActivePrompt;
     let prompt_title = if app.editing_prompt {
         format!(" Active Prompt [EDITING]: {} ", app.run_title)
     } else {
         format!(
-            " Active Prompt (i: Edit · g/z: Quick Ping): {} ",
+            " Active Prompt (i / Click to Edit · g/z: Quick Ping): {} ",
             app.run_title
         )
     };
@@ -255,12 +268,13 @@ fn draw_prompt_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
             Block::default()
                 .borders(Borders::ALL)
                 .title(prompt_title)
-                .border_style(Style::default().fg(if app.editing_prompt { pal.accent } else { pal.muted }))
+                .border_style(Style::default().fg(if active_focused { pal.accent } else { pal.muted }))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         );
     frame.render_widget(prompt_box, right_panes[0]);
     app.layout_zones.prompt_active_area = right_panes[0];
 
+    let preview_focused = !app.editing_prompt && app.prompt_focus == PromptFocus::Preview;
     let preview_widget = if let Some(selected_item) = PROMPT_SUITES.get(app.selected_suite_idx) {
         let loaded_tag = if app.run_title == selected_item.title && app.prompt == selected_item.prompt {
             "LOADED"
@@ -287,7 +301,7 @@ fn draw_prompt_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
                 Block::default()
                     .borders(Borders::ALL)
                     .title(preview_title)
-                    .border_style(Style::default().fg(pal.accent))
+                    .border_style(Style::default().fg(if preview_focused { pal.accent } else { pal.muted }))
                     .style(Style::default().bg(pal.surface).fg(pal.text)),
             )
     } else {
@@ -296,6 +310,7 @@ fn draw_prompt_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
                 Block::default()
                     .borders(Borders::ALL)
                     .title(" Suite Preview ")
+                    .border_style(Style::default().fg(if preview_focused { pal.accent } else { pal.muted }))
                     .style(Style::default().bg(pal.surface).fg(pal.text)),
             )
     };
@@ -307,8 +322,15 @@ fn draw_responses_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette,
     let results = app.ordered_results();
     if results.is_empty() {
         let empty = Paragraph::new("No active target models. Open tab 6:Config and press Space or click [ ] to enable models.")
-            .block(Block::default().borders(Borders::ALL).title(" Responses "));
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Responses ")
+                    .border_style(Style::default().fg(pal.accent))
+                    .style(Style::default().bg(pal.surface).fg(pal.text)),
+            );
         frame.render_widget(empty, area);
+        app.layout_zones.responses_output_area = area;
         return;
     }
 
@@ -344,10 +366,12 @@ fn draw_responses_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette,
         })
         .collect();
 
+    let targets_focused = app.responses_focus == ResponsesFocus::Targets;
     let model_list = List::new(list_items).block(
         Block::default()
             .borders(Borders::ALL)
             .title(format!(" Targets ({}/{}) ", active_idx + 1, results.len()))
+            .border_style(Style::default().fg(if targets_focused { pal.accent } else { pal.muted }))
             .style(Style::default().bg(pal.surface).fg(pal.text)),
     );
     let mut targets_state = ListState::default().with_selected(Some(active_idx));
@@ -385,6 +409,7 @@ fn draw_responses_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette,
         active.timing.total_ms
     );
 
+    let output_focused = app.responses_focus == ResponsesFocus::Output;
     let detail = Paragraph::new(content)
         .wrap(Wrap { trim: false })
         .scroll((app.output_scroll, 0))
@@ -392,6 +417,7 @@ fn draw_responses_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette,
             Block::default()
                 .borders(Borders::ALL)
                 .title(detail_title)
+                .border_style(Style::default().fg(if output_focused { pal.accent } else { pal.muted }))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         );
     frame.render_widget(detail, cols[1]);
@@ -527,6 +553,7 @@ fn draw_waterfall_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette,
         Block::default()
             .borders(Borders::ALL)
             .title(title)
+            .border_style(Style::default().fg(pal.accent))
             .style(Style::default().bg(pal.surface).fg(pal.text)),
     );
 
@@ -539,8 +566,14 @@ fn draw_waterfall_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette,
 fn draw_diff_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area: Rect) {
     let results = app.ordered_results();
     if results.len() < 2 {
-        let p = Paragraph::new("Run at least two models to inspect token-level diffs (press 'a'/'b' to select).")
-            .block(Block::default().borders(Borders::ALL).title(" Diff Compare "));
+        let p = Paragraph::new("Run at least two models to inspect token-level diffs (press 'a'/'b' or click left/right to select).")
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Diff Compare ")
+                    .border_style(Style::default().fg(pal.accent))
+                    .style(Style::default().bg(pal.surface).fg(pal.text)),
+            );
         frame.render_widget(p, area);
         app.layout_zones.diff_area = area;
         return;
@@ -567,46 +600,95 @@ fn draw_diff_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
         })
         .collect();
 
+    let side_tag = if app.diff_focus_side == 0 {
+        "Focus: A Left"
+    } else {
+        "Focus: B Right"
+    };
     let title = format!(
-        " Diff: {} (A) vs {} (B) · Similarity {}% · +{} / -{} tokens ",
-        left.model_name, right.model_name, stats.similarity_pct, stats.insertions, stats.deletions
+        " Diff: {} (A) vs {} (B) · {} · Similarity {}% · +{} / -{} tokens ",
+        left.model_name,
+        right.model_name,
+        side_tag,
+        stats.similarity_pct,
+        stats.insertions,
+        stats.deletions
     );
 
     let diff_view = Paragraph::new(Line::from(spans))
         .wrap(Wrap { trim: false })
+        .scroll((app.diff_scroll, 0))
         .block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(title)
+                .border_style(Style::default().fg(pal.accent))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         );
     frame.render_widget(diff_view, area);
     app.layout_zones.diff_area = area;
 }
 
-fn draw_graph_tab(frame: &mut Frame, app: &AppState, pal: &ThemePalette, area: Rect) {
+fn draw_graph_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area: Rect) {
     let results = app.ordered_results();
-    let points: Vec<(f64, f64)> = results
+    let completed: Vec<&crate::engine::ModelRunResult> = results
         .iter()
         .filter(|r| r.status == RunStatus::Completed || r.completion_tokens > 0)
+        .collect();
+    let points: Vec<(f64, f64)> = completed
+        .iter()
         .map(|r| (r.timing.ttfb_ms.unwrap_or(r.timing.total_ms), r.tokens_per_sec))
         .collect();
 
     let max_x = points.iter().map(|p| p.0).fold(100.0_f64, f64::max) * 1.15;
     let max_y = points.iter().map(|p| p.1).fold(20.0_f64, f64::max) * 1.2;
 
-    let datasets = vec![Dataset::default()
+    let selected_point: Vec<(f64, f64)> = if !completed.is_empty() {
+        let idx = app.graph_selected_idx.min(completed.len() - 1);
+        vec![points[idx]]
+    } else {
+        Vec::new()
+    };
+
+    let mut datasets = vec![Dataset::default()
         .name("Models (TTFB ms vs Speed tok/s)")
         .marker(symbols::Marker::Dot)
         .graph_type(GraphType::Scatter)
         .style(Style::default().fg(pal.accent))
         .data(&points)];
+    if !selected_point.is_empty() {
+        datasets.push(
+            Dataset::default()
+                .name("Selected Point")
+                .marker(symbols::Marker::Block)
+                .graph_type(GraphType::Scatter)
+                .style(Style::default().fg(pal.warning).add_modifier(Modifier::BOLD))
+                .data(&selected_point),
+        );
+    }
+
+    let graph_title = if !completed.is_empty() {
+        let idx = app.graph_selected_idx.min(completed.len() - 1);
+        let sel = completed[idx];
+        let ttfb = sel.timing.ttfb_ms.unwrap_or(sel.timing.total_ms);
+        format!(
+            " XY Capability Scatter Plot · Selected [{}/{}]: {} ({:.0}ms, {:.1} t/s) · Click/Scroll Cycle ",
+            idx + 1,
+            completed.len(),
+            sel.model_name,
+            ttfb,
+            sel.tokens_per_sec
+        )
+    } else {
+        " XY Capability Scatter Plot (TTFB ms vs Throughput tok/s · Click to Select) ".to_string()
+    };
 
     let chart = Chart::new(datasets)
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" XY Capability Scatter Plot (TTFB ms vs Throughput tok/s) ")
+                .title(graph_title)
+                .border_style(Style::default().fg(if app.graph_focused { pal.accent } else { pal.muted }))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         )
         .x_axis(
@@ -633,6 +715,7 @@ fn draw_graph_tab(frame: &mut Frame, app: &AppState, pal: &ThemePalette, area: R
         );
 
     frame.render_widget(chart, area);
+    app.layout_zones.graph_area = area;
 }
 
 fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area: Rect) {
@@ -679,7 +762,11 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
             "System Prompt [p]: {}   Persona [P]: {}",
             app.config.system_prompt.enabled, persona_label
         )),
-        Line::from(format!("Theme [t]: {}", app.theme().label())),
+        Line::from(format!(
+            "Theme [t]: {}           Web Search [w]: {}",
+            app.theme().label(),
+            app.config.execution.web_search.label()
+        )),
         Line::from(format!(
             "Endpoint [E]: {}   Files: {} active",
             app.config.execution.endpoint_type.label(),
@@ -719,13 +806,15 @@ fn draw_config_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, ar
         Style::default().fg(pal.muted),
     )));
 
+    let settings_focused = app.config_focus == ConfigFocus::Settings;
     let settings_panel = Paragraph::new(lines)
         .wrap(Wrap { trim: false })
         .scroll((app.config_settings_scroll, 0))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" Execution & Provider Configuration (Wheel: Scroll) ")
+                .title(" Execution & Provider Configuration (Click / Wheel: Scroll) ")
+                .border_style(Style::default().fg(if settings_focused { pal.accent } else { pal.muted }))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         );
     frame.render_widget(settings_panel, cols[0]);
@@ -995,14 +1084,62 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
         .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
         .split(area);
 
-    // Left: All Editable Send Parameters from Config (scrollable) + Inline Param Inspector/Editor
+    // Left: Model Filter Box + All Editable Send Parameters from Config (scrollable) + Inline Param Inspector/Editor
     let left_panes = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(10), Constraint::Length(5)])
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(8),
+            Constraint::Length(5),
+        ])
         .split(cols[0]);
 
-    let params_focused =
-        app.chat_focus == ChatFocus::Params || app.chat_editing_param || app.chat_adding_param;
+    let filtered_models = app.filtered_chat_target_indices();
+    let total_models = app.config.targets.len();
+    let filter_line = if app.chat_filtering_models {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(app.chat_model_filter.as_str(), Style::default().fg(pal.text)),
+            Span::styled("_", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        ])
+    } else if app.chat_model_filter.is_empty() {
+        Line::from(Span::styled(
+            "Click or press '/' to filter models by name...",
+            Style::default().fg(pal.muted),
+        ))
+    } else {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(pal.accent)),
+            Span::styled(app.chat_model_filter.as_str(), Style::default().fg(pal.text)),
+        ])
+    };
+    let filter_title = if app.chat_model_filter.trim().is_empty() {
+        format!(" Model Filter ({} models) ", total_models)
+    } else {
+        format!(
+            " Model Filter ({}/{} matching) ",
+            filtered_models.len(),
+            total_models
+        )
+    };
+    let chat_filter_box = Paragraph::new(filter_line).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(filter_title)
+            .border_style(Style::default().fg(if app.chat_filtering_models {
+                pal.accent
+            } else {
+                pal.muted
+            }))
+            .style(Style::default().bg(pal.surface).fg(pal.text)),
+    );
+    frame.render_widget(chat_filter_box, left_panes[0]);
+    app.layout_zones.chat_filter_area = left_panes[0];
+
+    let params_focused = !app.chat_filtering_models
+        && (app.chat_focus == ChatFocus::Params
+            || app.chat_editing_param
+            || app.chat_adding_param);
     let rows = app.chat_config_rows();
     let total_params = rows.len();
     let sel_idx = app
@@ -1125,8 +1262,8 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
             .style(Style::default().bg(pal.surface).fg(pal.text)),
     );
     let mut params_state = ListState::default().with_selected(Some(sel_idx));
-    frame.render_stateful_widget(params_list, left_panes[0], &mut params_state);
-    app.layout_zones.chat_params_area = left_panes[0];
+    frame.render_stateful_widget(params_list, left_panes[1], &mut params_state);
+    app.layout_zones.chat_params_area = left_panes[1];
     app.layout_zones.chat_params_offset = params_state.offset();
 
     let inspector_lines = if app.chat_adding_param {
@@ -1262,20 +1399,24 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
     } else {
         " Parameter Detail & Activation (Space: [x] · a/+: +Add Param) ".to_string()
     };
+    let inspector_focused = app.chat_focus == ChatFocus::Inspector
+        || app.chat_editing_param
+        || app.chat_adding_param;
     let inspector = Paragraph::new(inspector_lines)
         .wrap(Wrap { trim: false })
         .block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(inspector_title)
-                .border_style(Style::default().fg(if app.chat_editing_param || app.chat_adding_param {
+                .border_style(Style::default().fg(if inspector_focused {
                     pal.accent
                 } else {
                     pal.muted
                 }))
                 .style(Style::default().bg(pal.surface).fg(pal.text)),
         );
-    frame.render_widget(inspector, left_panes[1]);
+    frame.render_widget(inspector, left_panes[2]);
+    app.layout_zones.chat_inspector_area = left_panes[2];
 
     // Right: Scrollable Chat Transcript + Composer
     let right_panes = Layout::default()
@@ -1460,4 +1601,149 @@ fn draw_chat_tab(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette, area
     frame.render_widget(composer, right_panes[1]);
     app.layout_zones.chat_composer_area = right_panes[1];
 }
+
+fn draw_import_json_dialog(frame: &mut Frame, app: &mut AppState, pal: &ThemePalette) {
+    let full = frame.area();
+    let width = ((full.width as usize * 76) / 100)
+        .max(46)
+        .min(full.width.saturating_sub(2) as usize) as u16;
+    let height = ((full.height as usize * 68) / 100)
+        .max(14)
+        .min(full.height.saturating_sub(2) as usize) as u16;
+    let x = full.x + (full.width.saturating_sub(width)) / 2;
+    let y = full.y + (full.height.saturating_sub(height)) / 2;
+    let modal = Rect::new(x, y, width, height);
+
+    frame.render_widget(Clear, modal);
+    let outer = Block::default()
+        .borders(Borders::ALL)
+        .title(" Import Benchmark Results JSON (Enter: Import · Tab: Fill · Esc: Cancel) ")
+        .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD))
+        .style(Style::default().bg(pal.surface).fg(pal.text));
+    let inner = outer.inner(modal);
+    frame.render_widget(outer, modal);
+    app.layout_zones.import_dialog_area = modal;
+
+    let has_err = app.import_dialog_error.is_some();
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(if has_err {
+            vec![
+                Constraint::Length(3),
+                Constraint::Length(2),
+                Constraint::Min(4),
+                Constraint::Length(1),
+            ]
+        } else {
+            vec![
+                Constraint::Length(3),
+                Constraint::Length(0),
+                Constraint::Min(4),
+                Constraint::Length(1),
+            ]
+        })
+        .split(inner);
+
+    let input_line = if app.import_dialog_input.is_empty() {
+        Line::from(vec![
+            Span::styled("Path / Filter > ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Type file path (e.g. ./exports/run.json) or filter...",
+                Style::default().fg(pal.muted),
+            ),
+            Span::styled("_", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled("Path / Filter > ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(app.import_dialog_input.as_str(), Style::default().fg(pal.text)),
+            Span::styled("_", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        ])
+    };
+    let input_box = Paragraph::new(input_line).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" File Path or Filter ")
+            .border_style(Style::default().fg(pal.accent))
+            .style(Style::default().bg(pal.bg).fg(pal.text)),
+    );
+    frame.render_widget(input_box, chunks[0]);
+
+    if let Some(ref err_msg) = app.import_dialog_error {
+        let err_para = Paragraph::new(Span::styled(
+            err_msg.as_str(),
+            Style::default().fg(pal.error).add_modifier(Modifier::BOLD),
+        ))
+        .wrap(Wrap { trim: true });
+        frame.render_widget(err_para, chunks[1]);
+    }
+
+    let filtered = app.filtered_import_files();
+    let sel_idx = if filtered.is_empty() {
+        0
+    } else {
+        app.import_dialog_selected_idx.min(filtered.len() - 1)
+    };
+    let items: Vec<ListItem> = if filtered.is_empty() {
+        vec![ListItem::new(Line::from(Span::styled(
+            "  No matching .json files found. Enter any file path above or press Ctrl+R to rescan.",
+            Style::default().fg(pal.muted),
+        )))]
+    } else {
+        filtered
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let sel = i == sel_idx;
+                let size_str = std::fs::metadata(path)
+                    .map(|m| {
+                        let kb = (m.len() as f64) / 1024.0;
+                        if kb >= 1.0 {
+                            format!("{:.1} KB", kb)
+                        } else {
+                            format!("{} B", m.len())
+                        }
+                    })
+                    .unwrap_or_else(|_| "-".to_string());
+                let style = if sel {
+                    Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(pal.text)
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(if sel { "> " } else { "  " }, style),
+                    Span::styled(path.to_string_lossy().to_string(), style),
+                    Span::styled(format!("  ({})", size_str), Style::default().fg(pal.muted)),
+                ]))
+            })
+            .collect()
+    };
+
+    let list_title = format!(
+        " Discovered JSON Files ({}) · Click/Double-Click or Enter ",
+        filtered.len()
+    );
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(list_title)
+            .border_style(Style::default().fg(pal.muted))
+            .style(Style::default().bg(pal.surface).fg(pal.text)),
+    );
+    let mut state = ListState::default().with_selected(if filtered.is_empty() {
+        None
+    } else {
+        Some(sel_idx)
+    });
+    frame.render_stateful_widget(list, chunks[2], &mut state);
+    app.layout_zones.import_dialog_list_area = chunks[2];
+    app.layout_zones.import_dialog_list_offset = state.offset();
+
+    let hint = Paragraph::new(Span::styled(
+        "Supports Web { \"run\": ... }, Rust benchmark-*.json, and history.json · Esc/Click outside closes",
+        Style::default().fg(pal.muted),
+    ));
+    frame.render_widget(hint, chunks[3]);
+}
+
 

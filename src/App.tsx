@@ -119,6 +119,7 @@ export default function App() {
     customEndpoint: '',
     customPayloadMode: 'auto',
     ttsVoice: 'alloy',
+    webSearch: 'none',
   });
 
   const [resultsMap, setResultsMap] = useState<Record<string, ModelRunResult>>({});
@@ -139,7 +140,6 @@ export default function App() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatAbortControllerRef = useRef<AbortController | null>(null);
-  const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const isResizingRef = useRef<boolean>(false);
 
@@ -1080,11 +1080,9 @@ export default function App() {
                 <span>JSON</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => importFileInputRef.current?.click()}
+              <label
                 title="Import benchmark results.json"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+                className="relative overflow-hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 focus-within:ring-2"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-elevated)',
@@ -1093,21 +1091,20 @@ export default function App() {
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Import JSON</span>
-              </button>
-              <input
-                ref={importFileInputRef}
-                type="file"
-                accept=".json,application/json"
-                aria-label="Import benchmark results JSON"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    void handleImportJsonFile(file);
-                  }
-                  e.target.value = '';
-                }}
-              />
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  aria-label="Import benchmark results JSON"
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      void handleImportJsonFile(file);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
 
               <button
                 type="button"

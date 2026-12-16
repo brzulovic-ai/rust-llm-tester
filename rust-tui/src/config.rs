@@ -145,6 +145,80 @@ impl EndpointType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WebSearchMode {
+    None,
+    Auto,
+    Low,
+    Medium,
+    High,
+    GoogleSearch,
+}
+
+impl Default for WebSearchMode {
+    fn default() -> Self {
+        WebSearchMode::None
+    }
+}
+
+impl WebSearchMode {
+    pub fn next(self) -> Self {
+        match self {
+            WebSearchMode::None => WebSearchMode::Auto,
+            WebSearchMode::Auto => WebSearchMode::Low,
+            WebSearchMode::Low => WebSearchMode::Medium,
+            WebSearchMode::Medium => WebSearchMode::High,
+            WebSearchMode::High => WebSearchMode::GoogleSearch,
+            WebSearchMode::GoogleSearch => WebSearchMode::None,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            WebSearchMode::None => WebSearchMode::GoogleSearch,
+            WebSearchMode::Auto => WebSearchMode::None,
+            WebSearchMode::Low => WebSearchMode::Auto,
+            WebSearchMode::Medium => WebSearchMode::Low,
+            WebSearchMode::High => WebSearchMode::Medium,
+            WebSearchMode::GoogleSearch => WebSearchMode::High,
+        }
+    }
+
+    pub fn as_id(self) -> &'static str {
+        match self {
+            WebSearchMode::None => "none",
+            WebSearchMode::Auto => "auto",
+            WebSearchMode::Low => "low",
+            WebSearchMode::Medium => "medium",
+            WebSearchMode::High => "high",
+            WebSearchMode::GoogleSearch => "google-search",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WebSearchMode::None => "none (off)",
+            WebSearchMode::Auto => "auto (web_search)",
+            WebSearchMode::Low => "low (context)",
+            WebSearchMode::Medium => "medium (context)",
+            WebSearchMode::High => "high (context)",
+            WebSearchMode::GoogleSearch => "google-search",
+        }
+    }
+
+    pub fn search_context_size(self) -> Option<&'static str> {
+        match self {
+            WebSearchMode::None => None,
+            WebSearchMode::Low => Some("low"),
+            WebSearchMode::High => Some("high"),
+            WebSearchMode::Auto | WebSearchMode::Medium | WebSearchMode::GoogleSearch => {
+                Some("medium")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct CustomSendParam {
@@ -173,6 +247,7 @@ pub struct SendParamActivation {
     pub top_p: bool,
     pub max_tokens: bool,
     pub seed: bool,
+    pub web_search: bool,
     pub tts_voice: bool,
     pub endpoint_files: bool,
 }
@@ -187,6 +262,7 @@ impl Default for SendParamActivation {
             top_p: true,
             max_tokens: true,
             seed: true,
+            web_search: true,
             tts_voice: true,
             endpoint_files: true,
         }
@@ -205,6 +281,7 @@ pub struct ExecutionConfig {
     pub max_tokens: u32,
     pub top_p: f32,
     pub seed: Option<u64>,
+    pub web_search: WebSearchMode,
     pub endpoint_type: EndpointType,
     pub custom_endpoint: String,
     pub tts_voice: String,
@@ -224,6 +301,7 @@ impl Default for ExecutionConfig {
             max_tokens: 2048,
             top_p: 1.0,
             seed: None,
+            web_search: WebSearchMode::None,
             endpoint_type: EndpointType::ChatCompletions,
             custom_endpoint: String::new(),
             tts_voice: "alloy".to_string(),
@@ -1171,8 +1249,11 @@ mod tests {
     fn supports_active_params_and_extra_params_roundtrip() {
         let mut cfg = BenchConfig::default();
         assert!(cfg.execution.active_params.temperature);
+        assert_eq!(cfg.execution.web_search, WebSearchMode::None);
+        cfg.execution.web_search = WebSearchMode::GoogleSearch;
         cfg.execution.active_params.temperature = false;
         cfg.execution.active_params.seed = false;
+        cfg.execution.active_params.web_search = false;
         cfg.execution.extra_params.push(CustomSendParam {
             key: "presence_penalty".to_string(),
             value: "0.25".to_string(),
@@ -1181,8 +1262,10 @@ mod tests {
 
         let toml_str = toml::to_string_pretty(&cfg).expect("serialize");
         let decoded: BenchConfig = toml::from_str(&toml_str).expect("deserialize");
+        assert_eq!(decoded.execution.web_search, WebSearchMode::GoogleSearch);
         assert!(!decoded.execution.active_params.temperature);
         assert!(!decoded.execution.active_params.seed);
+        assert!(!decoded.execution.active_params.web_search);
         assert!(decoded.execution.active_params.top_p);
         assert_eq!(decoded.execution.extra_params.len(), 1);
         assert_eq!(decoded.execution.extra_params[0].key, "presence_penalty");

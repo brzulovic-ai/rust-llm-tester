@@ -1112,5 +1112,192 @@ describe('Extended Coverage Suite (50+ Target)', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('configures Web Search selector in Sidebar and ChatView, routes payloads per provider, and uses directly clickable Import JSON file inputs', async () => {
+    const sentRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let callIdx = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const parsedBody =
+        init?.body && typeof init.body === 'string'
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : {};
+      sentRequests.push({ url, body: parsedBody });
+      callIdx += 1;
+
+      if (url.includes('/chat/completions') && parsedBody.web_search_options && callIdx === 2) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Unknown parameter web_search_options' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.includes('/api/gemini/chat')) {
+        return new Response(
+          JSON.stringify({
+            text: 'Grounded Gemini answer',
+            usage: { promptTokens: 10, completionTokens: 6, totalTokens: 16 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.includes('/responses')) {
+        return new Response(
+          JSON.stringify({
+            output_text: 'Responses web search answer',
+            usage: { input_tokens: 10, output_tokens: 6, total_tokens: 16 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Chat completions answer' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 6, total_tokens: 16 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    // Toolbar Import JSON input must be directly clickable (not display:none / hidden / sr-only)
+    const toolbarImportInput = screen.getByLabelText('Import benchmark results JSON') as HTMLInputElement;
+    expect(toolbarImportInput.className).not.toContain('hidden');
+    expect(toolbarImportInput.className).not.toContain('sr-only');
+    expect(toolbarImportInput.closest('label')).toHaveTextContent(/Import JSON/i);
+
+    // Sidebar Web Search selector defaults to none and updates cleanly
+    fireEvent.click(screen.getByText('Configuration & Models'));
+    const sidebarWebSearch = screen.getByLabelText('Web search mode') as HTMLSelectElement;
+    expect(sidebarWebSearch.value).toBe('none');
+    fireEvent.change(sidebarWebSearch, { target: { value: 'high' } });
+    expect(sidebarWebSearch.value).toBe('high');
+
+    // Opening Chat reflects the configured Web Search and auto-activates when changed from none
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chat' })[0]);
+    const chatWebSearch = screen.getByLabelText('Chat web search') as HTMLSelectElement;
+    const chatWebSearchActive = screen.getByLabelText('Activate Web Search param') as HTMLInputElement;
+    expect(chatWebSearch.value).toBe('high');
+    expect(chatWebSearchActive.checked).toBe(true);
+
+    // Verify runExecutionPool routing for Gemini, directBrowser ChatCompletions (+400 strip fallback), and Responses API
+    await runExecutionPool({
+      targets: [
+        {
+          id: 't-gem',
+          providerId: 'p-gem',
+          providerName: 'Gemini Builtin',
+          providerKind: 'gemini-builtin',
+          modelName: 'gemini-2.5-flash',
+          enabled: true,
+        },
+        {
+          id: 't-direct',
+          providerId: 'p-direct',
+          providerName: 'Direct OpenAI',
+          providerKind: 'openai',
+          modelName: 'gpt-4o-mini',
+          enabled: true,
+        },
+      ],
+      providers: [
+        {
+          id: 'p-gem',
+          name: 'Gemini Builtin',
+          kind: 'gemini-builtin',
+          baseUrl: '',
+          apiKey: '',
+          customHeaders: {},
+          directBrowser: false,
+          models: ['gemini-2.5-flash'],
+        },
+        {
+          id: 'p-direct',
+          name: 'Direct OpenAI',
+          kind: 'openai',
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-direct',
+          customHeaders: {},
+          directBrowser: true,
+          models: ['gpt-4o-mini'],
+        },
+      ],
+      prompt: 'Latest release notes?',
+      systemPrompt: { enabled: false, content: '', personaId: null, targetMode: 'all', targetModelIds: [] },
+      executionConfig: {
+        mode: 'sequential',
+        concurrency: 1,
+        timeoutSec: 30,
+        stream: false,
+        temperature: 0.2,
+        maxTokens: 256,
+        topP: 1,
+        webSearch: 'high',
+        endpointType: 'chat-completions',
+        activeParams: { webSearch: true },
+      },
+      signal: new AbortController().signal,
+      onResultUpdate: () => {},
+    });
+
+    expect(sentRequests[0].url).toContain('/api/gemini/chat');
+    expect(sentRequests[0].body.webSearch).toBe('high');
+
+    // First directBrowser call carries web_search_options, 400 retry strips it
+    expect(sentRequests[1].url).toContain('/chat/completions');
+    expect(sentRequests[1].body.web_search_options).toEqual({ search_context_size: 'high' });
+    expect(sentRequests[2].url).toContain('/chat/completions');
+    expect(sentRequests[2].body.web_search_options).toBeUndefined();
+
+    // Responses endpoint attaches web_search_preview tool
+    await runExecutionPool({
+      targets: [
+        {
+          id: 't-resp',
+          providerId: 'p-direct',
+          providerName: 'Direct OpenAI',
+          providerKind: 'openai',
+          modelName: 'gpt-4o-mini',
+          enabled: true,
+        },
+      ],
+      providers: [
+        {
+          id: 'p-direct',
+          name: 'Direct OpenAI',
+          kind: 'openai',
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-direct',
+          customHeaders: {},
+          directBrowser: true,
+          models: ['gpt-4o-mini'],
+        },
+      ],
+      prompt: 'News?',
+      systemPrompt: { enabled: false, content: '', personaId: null, targetMode: 'all', targetModelIds: [] },
+      executionConfig: {
+        mode: 'sequential',
+        concurrency: 1,
+        timeoutSec: 30,
+        stream: false,
+        temperature: 0.2,
+        maxTokens: 256,
+        topP: 1,
+        webSearch: 'medium',
+        endpointType: 'responses',
+        activeParams: { webSearch: true },
+      },
+      signal: new AbortController().signal,
+      onResultUpdate: () => {},
+    });
+
+    expect(sentRequests[3].url).toContain('/responses');
+    expect(sentRequests[3].body.tools).toEqual([{ type: 'web_search_preview', search_context_size: 'medium' }]);
+
+    vi.unstubAllGlobals();
+  });
 });
 

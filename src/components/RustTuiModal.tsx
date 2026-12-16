@@ -250,7 +250,7 @@ export const RustTuiModal: React.FC<RustTuiModalProps> = ({
                       {executionConfig.endpointType === 'custom' && executionConfig.customEndpoint
                         ? ` (${executionConfig.customEndpoint})`
                         : ''}{' '}
-                      · Files: {endpointFiles.filter((f) => f.enabled).length}
+                      · Web Search [w]: {executionConfig.webSearch ?? 'none'} · Files: {endpointFiles.filter((f) => f.enabled).length}
                     </div>
                     <div>
                       System Prompt [p]: {String(systemPrompt.enabled)} · Persona [P]: {systemPrompt.personaId ?? 'none'}
@@ -334,6 +334,7 @@ export const RustTuiModal: React.FC<RustTuiModalProps> = ({
                       </div>
                       <div>01. Target Model: {targets[0]?.modelName ?? '<none>'}</div>
                       <div>07. Endpoint Type: {executionConfig.endpointType ?? 'chat-completions'}</div>
+                      <div>08. Web Search: {executionConfig.webSearch ?? 'none'}</div>
                       <div>09. SSE Stream: {String(executionConfig.stream)}</div>
                       <div>10. Timeout: {executionConfig.timeoutSec}s</div>
                       <div>11. Temperature: {executionConfig.temperature.toFixed(2)}</div>

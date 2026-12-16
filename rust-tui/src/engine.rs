@@ -1,6 +1,6 @@
 use crate::config::{
     BenchConfig, CustomSendParam, EndpointType, ExecutionMode, ProviderConfig, SystemTargetMode,
-    TargetConfig,
+    TargetConfig, WebSearchMode,
 };
 use crate::suites::lookup_persona;
 use futures::StreamExt;
@@ -313,6 +313,12 @@ pub fn strip_rejected_sampling_params(payload: &mut serde_json::Value, err_body:
         && (lower.contains("max_completion_tokens")
             || lower.contains("unsupported")
             || lower.contains("not supported"));
+    let mentions_web_search = lower.contains("web_search")
+        || lower.contains("search_context_size")
+        || (lower.contains("tools")
+            && (lower.contains("unsupported")
+                || lower.contains("not supported")
+                || lower.contains("unknown")));
 
     let Some(obj) = payload.as_object_mut() else {
         return false;
@@ -329,6 +335,15 @@ pub fn strip_rejected_sampling_params(payload: &mut serde_json::Value, err_body:
             obj.insert("max_completion_tokens".to_string(), max_tok);
             changed = true;
         }
+    }
+    if mentions_web_search && obj.remove("web_search_options").is_some() {
+        changed = true;
+    }
+    if mentions_web_search && obj.remove("web_search").is_some() {
+        changed = true;
+    }
+    if mentions_web_search && obj.remove("tools").is_some() {
+        changed = true;
     }
     changed
 }
@@ -837,6 +852,11 @@ pub fn build_endpoint_payload(
 ) -> serde_json::Value {
     let endpoint_type = cfg.execution.endpoint_type;
     let act = &cfg.execution.active_params;
+    let web_search_size = if act.web_search {
+        cfg.execution.web_search.search_context_size()
+    } else {
+        None
+    };
 
     let mut body = match endpoint_type {
         EndpointType::AudioSpeech => {
@@ -890,6 +910,12 @@ pub fn build_endpoint_payload(
             if act.max_tokens && cfg.execution.max_tokens > 0 {
                 payload["max_output_tokens"] = serde_json::json!(cfg.execution.max_tokens);
             }
+            if let Some(size) = web_search_size {
+                payload["tools"] = serde_json::json!([{
+                    "type": "web_search_preview",
+                    "search_context_size": size,
+                }]);
+            }
             payload
         }
         EndpointType::Custom => {
@@ -900,6 +926,9 @@ pub fn build_endpoint_payload(
             });
             if !disallow_sampling && act.temperature {
                 payload["temperature"] = serde_json::json!(cfg.execution.temperature);
+            }
+            if web_search_size.is_some() {
+                payload["web_search"] = serde_json::json!(cfg.execution.web_search.as_id());
             }
             payload
         }
@@ -924,6 +953,11 @@ pub fn build_endpoint_payload(
                 if let Some(seed) = cfg.execution.seed {
                     payload["seed"] = serde_json::json!(seed);
                 }
+            }
+            if let Some(size) = web_search_size {
+                payload["web_search_options"] = serde_json::json!({
+                    "search_context_size": size,
+                });
             }
             if use_stream {
                 payload["stream_options"] = serde_json::json!({ "include_usage": true });
@@ -1668,5 +1702,78 @@ mod tests {
         assert_eq!(input_arr[0], serde_json::json!({"role": "user", "content": "First question"}));
         assert_eq!(input_arr[1], serde_json::json!({"role": "assistant", "content": "First answer"}));
         assert_eq!(input_arr[2], serde_json::json!({"role": "user", "content": "Follow up question"}));
+    }
+
+    #[test]
+    fn includes_and_strips_web_search_options_when_configured() {
+        let mut cfg = BenchConfig::default();
+        let target = cfg.targets[0].clone();
+        let messages = vec![serde_json::json!({"role": "user", "content": "Latest news?"})];
+
+        // Default is None -> omitted
+        let off_payload = build_endpoint_payload(
+            &cfg,
+            &target,
+            None,
+            "Latest news?",
+            &messages,
+            false,
+            false,
+            false,
+        );
+        assert!(off_payload.get("web_search_options").is_none());
+
+        // Set to High -> included on ChatCompletions and stripped cleanly if 400 rejects it
+        cfg.execution.web_search = WebSearchMode::High;
+        let mut chat_payload = build_endpoint_payload(
+            &cfg,
+            &target,
+            None,
+            "Latest news?",
+            &messages,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(
+            chat_payload["web_search_options"],
+            serde_json::json!({"search_context_size": "high"})
+        );
+        assert!(strip_rejected_sampling_params(
+            &mut chat_payload,
+            "Unknown parameter: web_search_options is not supported"
+        ));
+        assert!(chat_payload.get("web_search_options").is_none());
+
+        // Responses endpoint uses web_search_preview tool when active
+        cfg.execution.endpoint_type = EndpointType::Responses;
+        let resp_payload = build_endpoint_payload(
+            &cfg,
+            &target,
+            None,
+            "Latest news?",
+            &messages,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(
+            resp_payload["tools"],
+            serde_json::json!([{"type": "web_search_preview", "search_context_size": "high"}])
+        );
+
+        // Unchecked activation omits web search
+        cfg.execution.active_params.web_search = false;
+        let inactive_payload = build_endpoint_payload(
+            &cfg,
+            &target,
+            None,
+            "Latest news?",
+            &messages,
+            false,
+            false,
+            false,
+        );
+        assert!(inactive_payload.get("tools").is_none());
     }
 }

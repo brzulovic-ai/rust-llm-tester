@@ -83,6 +83,8 @@ export interface CustomSendParam {
   enabled: boolean;
 }
 
+export type WebSearchMode = 'none' | 'auto' | 'low' | 'medium' | 'high' | 'google-search';
+
 export interface SendParamActivation {
   customHeaders?: boolean;
   customEndpoint?: boolean;
@@ -92,6 +94,7 @@ export interface SendParamActivation {
   maxTokens?: boolean;
   seed?: boolean;
   ttsVoice?: boolean;
+  webSearch?: boolean;
   endpointFiles?: boolean;
 }
 
@@ -109,6 +112,7 @@ export interface ExecutionConfig {
   customEndpoint?: string;
   customPayloadMode?: EndpointPayloadMode;
   ttsVoice?: string;
+  webSearch?: WebSearchMode;
   activeParams?: SendParamActivation;
   extraParams?: CustomSendParam[];
 }

@@ -18,6 +18,7 @@ describe('Rust TUI TOML Config & Modal', () => {
         topP: 0.9,
         seed: 7,
         endpointType: 'audio-transcriptions',
+        webSearch: 'google-search',
       },
       systemPrompt: {
         enabled: true,
@@ -48,6 +49,7 @@ describe('Rust TUI TOML Config & Modal', () => {
     expect(toml).toContain('[execution]');
     expect(toml).toContain('concurrency = 100');
     expect(toml).toContain('endpoint_type = "audio-transcriptions"');
+    expect(toml).toContain('web_search = "google-search"');
     expect(toml).toContain('randomize_order = true');
     expect(toml).toContain('timeout_sec = 240');
     expect(toml).toContain('seed = 7');

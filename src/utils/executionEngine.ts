@@ -114,6 +114,13 @@ export function stripUnsupportedParamsFor400(
     (lower.includes('max_completion_tokens') ||
       lower.includes('unsupported') ||
       lower.includes('not supported'));
+  const mentionsWebSearch =
+    lower.includes('web_search') ||
+    lower.includes('search_context_size') ||
+    (lower.includes('tools') &&
+      (lower.includes('unsupported') ||
+        lower.includes('not supported') ||
+        lower.includes('unknown')));
 
   const stripFromTarget = (obj: Record<string, unknown>): boolean => {
     let touched = false;
@@ -132,6 +139,18 @@ export function stripUnsupportedParamsFor400(
     if (mentionsMaxTokens && typeof obj.max_tokens === 'number') {
       obj.max_completion_tokens = obj.max_tokens;
       delete obj.max_tokens;
+      touched = true;
+    }
+    if (mentionsWebSearch && 'web_search_options' in obj) {
+      delete obj.web_search_options;
+      touched = true;
+    }
+    if (mentionsWebSearch && 'web_search' in obj) {
+      delete obj.web_search;
+      touched = true;
+    }
+    if (mentionsWebSearch && 'tools' in obj) {
+      delete obj.tools;
       touched = true;
     }
     return touched;
@@ -253,6 +272,16 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
   const useSeed = act.seed !== false;
   const useTtsVoice = act.ttsVoice !== false;
   const useFiles = act.endpointFiles !== false;
+  const useWebSearch = act.webSearch !== false;
+  const webSearchMode = executionConfig.webSearch ?? 'none';
+  const webSearchContextSize =
+    webSearchMode === 'low'
+      ? 'low'
+      : webSearchMode === 'high'
+      ? 'high'
+      : webSearchMode !== 'none'
+      ? 'medium'
+      : undefined;
 
   const effectiveCustomHeaders = useCustomHeaders ? provider.customHeaders : {};
   const resolvedExtraParams: Record<string, unknown> = {};
@@ -376,6 +405,9 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
           ...(useSeed && typeof executionConfig.seed === 'number'
             ? { seed: executionConfig.seed }
             : {}),
+          ...(useWebSearch && webSearchMode !== 'none'
+            ? { webSearch: webSearchMode }
+            : {}),
           ...resolvedExtraParams,
         };
         fetchBodyPayload = JSON.stringify(mutableJsonPayload);
@@ -402,6 +434,9 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
           ...(useSeed && typeof executionConfig.seed === 'number'
             ? { seed: executionConfig.seed }
             : {}),
+          ...(useWebSearch && webSearchContextSize
+            ? { web_search_options: { search_context_size: webSearchContextSize } }
+            : {}),
           ...(useStream ? { stream_options: { include_usage: true } } : {}),
           ...resolvedExtraParams,
         };
@@ -422,6 +457,9 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
           ...(useMaxTokens ? { maxTokens: executionConfig.maxTokens } : {}),
           ...(useSeed && typeof executionConfig.seed === 'number'
             ? { seed: executionConfig.seed }
+            : {}),
+          ...(useWebSearch && webSearchMode !== 'none'
+            ? { webSearch: webSearchMode }
             : {}),
           ...(Object.keys(resolvedExtraParams).length > 0
             ? { extraParams: resolvedExtraParams }
@@ -506,6 +544,16 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
           ...(useMaxTokens && executionConfig.maxTokens > 0
             ? { max_output_tokens: executionConfig.maxTokens }
             : {}),
+          ...(useWebSearch && webSearchMode !== 'none'
+            ? {
+                tools: [
+                  {
+                    type: 'web_search_preview',
+                    ...(webSearchContextSize ? { search_context_size: webSearchContextSize } : {}),
+                  },
+                ],
+              }
+            : {}),
           stream: useStream,
           ...resolvedExtraParams,
         };
@@ -520,6 +568,9 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
           ...(!disallowSampling && useTopP ? { top_p: executionConfig.topP } : {}),
           ...(useMaxTokens && executionConfig.maxTokens > 0
             ? { max_tokens: executionConfig.maxTokens }
+            : {}),
+          ...(useWebSearch && webSearchMode !== 'none'
+            ? { web_search: webSearchMode }
             : {}),
           ...(matchedFiles.length > 0
             ? {

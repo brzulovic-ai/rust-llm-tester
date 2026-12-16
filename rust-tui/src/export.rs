@@ -297,30 +297,133 @@ pub fn import_bundle_json(raw: &str) -> Result<BenchmarkRunRecord> {
     })
 }
 
-pub fn load_latest_export(dir: &Path) -> Result<(PathBuf, BenchmarkRunRecord)> {
-    if !dir.exists() {
-        anyhow::bail!("No exports directory found ({})", dir.display());
-    }
-    let mut json_files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("json") {
-            let modified = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            json_files.push((modified, path));
+pub fn expand_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") {
+        if let Some(ud) = directories::UserDirs::new() {
+            let home = ud.home_dir();
+            if trimmed == "~" {
+                return home.to_path_buf();
+            }
+            return home.join(&trimmed[2..]);
         }
     }
-    json_files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    let (_, latest_path) = json_files
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("No *.json benchmark exports in {}", dir.display()))?;
-    let raw = fs::read_to_string(&latest_path)?;
+    PathBuf::from(trimmed)
+}
+
+fn collect_json_entries(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(bool, std::time::SystemTime, PathBuf)>,
+    seen: &mut std::collections::HashSet<PathBuf>,
+) {
+    if !dir.exists() || !dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let in_exports = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("exports"))
+        .unwrap_or(false);
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if depth < 1 {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !matches!(
+                    name,
+                    "node_modules" | "target" | ".git" | "dist" | ".next"
+                ) {
+                    collect_json_entries(&path, depth + 1, out, seen);
+                }
+            }
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("json"))
+            .unwrap_or(false);
+        if !is_json {
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(
+            file_name.as_str(),
+            "package.json"
+                | "package-lock.json"
+                | "tsconfig.json"
+                | "components.json"
+                | "metadata.json"
+        ) {
+            continue;
+        }
+        let dedup_key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let priority = in_exports
+            || file_name.starts_with("benchmark-")
+            || file_name.contains("result")
+            || file_name == "history.json";
+        out.push((priority, modified, path));
+    }
+}
+
+pub fn discover_json_files(extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut search_dirs: Vec<PathBuf> = vec![
+        PathBuf::from("exports"),
+        PathBuf::from("."),
+        BenchConfig::data_dir().join("exports"),
+        BenchConfig::data_dir(),
+    ];
+    if let Some(ud) = directories::UserDirs::new() {
+        if let Some(dl) = ud.download_dir() {
+            search_dirs.push(dl.to_path_buf());
+        }
+        search_dirs.push(ud.home_dir().to_path_buf());
+    }
+    for d in extra_dirs {
+        search_dirs.push(d.clone());
+    }
+
+    let mut found: Vec<(bool, std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in search_dirs {
+        collect_json_entries(&dir, 0, &mut found, &mut seen);
+    }
+    found.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    found.into_iter().map(|(_, _, p)| p).collect()
+}
+
+pub fn import_json_file(path: &Path) -> Result<(PathBuf, BenchmarkRunRecord)> {
+    let expanded = if path.exists() {
+        path.to_path_buf()
+    } else if let Some(s) = path.to_str() {
+        expand_user_path(s)
+    } else {
+        path.to_path_buf()
+    };
+    let raw = fs::read_to_string(&expanded)
+        .map_err(|e| anyhow::anyhow!("Cannot read {}: {}", expanded.display(), e))?;
     let record = import_bundle_json(&raw)?;
-    Ok((latest_path, record))
+    Ok((expanded, record))
 }
 
 #[cfg(test)]
@@ -370,5 +473,27 @@ mod tests {
         let reparsed = import_bundle_json(&native_json).expect("reparse native");
         assert_eq!(reparsed.id, "export-1");
         assert_eq!(reparsed.results[0].output, "pong");
+    }
+
+    #[test]
+    fn discovers_and_imports_json_file_from_custom_directory() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("benchforge-import-discover-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("mkdir");
+        let json_path = dir.join("benchmark-sample.json");
+        fs::write(
+            &json_path,
+            r#"{"id":"d1","title":"Discovered Export","created_at":"2026-11-17T01:00:00Z","prompt":"Hi","results":[]}"#,
+        )
+        .expect("write");
+
+        let files = discover_json_files(std::slice::from_ref(&dir));
+        assert!(files.iter().any(|p| p.ends_with("benchmark-sample.json")));
+
+        let (loaded_path, record) = import_json_file(&json_path).expect("import file");
+        assert_eq!(loaded_path, json_path);
+        assert_eq!(record.title, "Discovered Export");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
