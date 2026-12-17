@@ -1487,7 +1487,53 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close model catalog modal' }));
     expect(screen.queryByRole('dialog', { name: 'Browse and filter model catalog' })).not.toBeInTheDocument();
   });
+
+  it('hides and shows sub-div panels like Execution Engine and Endpoint File Manager on header double-click', () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('Configuration & Models'));
+
+    // Execution Engine is open initially
+    const execTitle = screen.getByText('Execution Engine');
+    expect(screen.getByRole('button', { name: 'Parallel Pool' })).toBeInTheDocument();
+
+    // Double-clicking Execution Engine header hides its body
+    fireEvent.doubleClick(execTitle);
+    expect(screen.queryByRole('button', { name: 'Parallel Pool' })).not.toBeInTheDocument();
+
+    // Double-clicking again shows its body
+    fireEvent.doubleClick(execTitle);
+    expect(screen.getByRole('button', { name: 'Parallel Pool' })).toBeInTheDocument();
+
+    // Endpoint File Manager also hides/shows on double-click
+    const fileMgrTitle = screen.getByText('Endpoint File Manager');
+    expect(screen.getByLabelText('Upload file endpoint scope')).toBeInTheDocument();
+    fireEvent.doubleClick(fileMgrTitle);
+    expect(screen.queryByLabelText('Upload file endpoint scope')).not.toBeInTheDocument();
+    fireEvent.doubleClick(fileMgrTitle);
+    expect(screen.getByLabelText('Upload file endpoint scope')).toBeInTheDocument();
+
+    // Live cURL Preview hides/shows on double-click, while Mask Keys checkbox does not toggle collapse
+    const curlTitle = screen.getByText('Live cURL Preview');
+    expect(screen.getByTestId('live-curl-preview')).toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByLabelText('Mask API key in cURL preview'));
+    expect(screen.getByTestId('live-curl-preview')).toBeInTheDocument();
+    fireEvent.doubleClick(curlTitle);
+    expect(screen.queryByTestId('live-curl-preview')).not.toBeInTheDocument();
+    fireEvent.doubleClick(curlTitle);
+    expect(screen.getByTestId('live-curl-preview')).toBeInTheDocument();
+
+    // ChatView sub-panels also hide & show on double-click
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chat' })[0]);
+    const chatView = screen.getByTestId('chat-view');
+    const targetProviderTitle = within(chatView).getByText('Target & Provider');
+    expect(within(chatView).getByLabelText('Chat target model')).toBeInTheDocument();
+    fireEvent.doubleClick(targetProviderTitle);
+    expect(within(chatView).queryByLabelText('Chat target model')).not.toBeInTheDocument();
+    fireEvent.doubleClick(targetProviderTitle);
+    expect(within(chatView).getByLabelText('Chat target model')).toBeInTheDocument();
+  });
 });
+
 
 
 

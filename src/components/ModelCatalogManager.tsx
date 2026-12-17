@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ProviderEndpoint, TargetModel } from '../types/benchmark';
+import { CollapsibleSubPanel } from './CollapsibleSubPanel';
 
 interface CatalogEntry {
   provider: ProviderEndpoint;
@@ -279,17 +280,21 @@ export const ModelCatalogManager: React.FC<ModelCatalogManagerProps> = ({
   };
 
   const renderCatalogSection = (inModal: boolean) => (
-    <div className="space-y-2.5 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <CollapsibleSubPanel
+      className="text-xs"
+      bodyClassName="space-y-2.5 pt-2.5"
+      titleText="Add Models & Catalog"
+      title={
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <span className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
             Add Models &amp; Catalog
           </span>
           <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
             {rawCatalogEntries.length} total
           </span>
         </div>
-
+      }
+      headerRight={
         <div className="flex items-center gap-1.5">
           {activeProvider && activeProvider.kind !== 'gemini-builtin' && (
             <button
@@ -324,8 +329,8 @@ export const ModelCatalogManager: React.FC<ModelCatalogManagerProps> = ({
             </button>
           )}
         </div>
-      </div>
-
+      }
+    >
       {discoverStatus && (
         <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
           {discoverStatus}
@@ -624,17 +629,25 @@ export const ModelCatalogManager: React.FC<ModelCatalogManagerProps> = ({
           Add Target
         </button>
       </div>
-    </div>
+    </CollapsibleSubPanel>
   );
 
   const renderTargetsSection = (inModal: boolean) => (
-    <div className="space-y-2 text-xs">
-      <div className="flex items-center justify-between gap-2 font-semibold" style={{ color: 'var(--text-primary)' }}>
-        <span>Benchmark Target Models</span>
+    <CollapsibleSubPanel
+      className="text-xs"
+      bodyClassName="space-y-2 pt-2"
+      titleText="Benchmark Target Models"
+      title={
+        <span className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
+          Benchmark Target Models
+        </span>
+      }
+      headerRight={
         <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
           {targets.filter((t) => t.enabled).length}/{targets.length} active
         </span>
-      </div>
+      }
+    >
 
       {/* Target Search & Bulk Controls */}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -789,7 +802,7 @@ export const ModelCatalogManager: React.FC<ModelCatalogManagerProps> = ({
           </>
         )}
       </div>
-    </div>
+    </CollapsibleSubPanel>
   );
 
   return (
@@ -845,24 +858,8 @@ export const ModelCatalogManager: React.FC<ModelCatalogManagerProps> = ({
             </div>
 
             <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6 overflow-y-auto">
-              <div
-                className="rounded-lg border p-4"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-elevated)',
-                }}
-              >
-                {renderCatalogSection(true)}
-              </div>
-              <div
-                className="rounded-lg border p-4"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-elevated)',
-                }}
-              >
-                {renderTargetsSection(true)}
-              </div>
+              <div>{renderCatalogSection(true)}</div>
+              <div>{renderTargetsSection(true)}</div>
             </div>
           </div>
         </div>

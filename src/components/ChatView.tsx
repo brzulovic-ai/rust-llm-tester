@@ -32,6 +32,7 @@ import type {
 import { ENDPOINT_PRESETS, filesForEndpoint } from '../utils/endpointUtils';
 import { resolveSystemPromptForTarget } from '../utils/executionEngine';
 import { classifyResultStatus, formatMs } from '../utils/metrics';
+import { CollapsibleSubPanel } from './CollapsibleSubPanel';
 import { CurlPreviewPanel } from './CurlPreviewPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -365,13 +366,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           className="flex-1 overflow-y-auto p-4 space-y-4 text-xs"
         >
           {/* Target & Provider Selection */}
-          <div
-            className="rounded-lg border p-3 space-y-2.5"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+          <CollapsibleSubPanel
+            titleText="Target & Provider"
+            title={
+              <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
+                Target &amp; Provider
+              </span>
+            }
           >
-            <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
-              Target & Provider
-            </div>
 
             <label className="block space-y-1">
               <span style={{ color: 'var(--text-muted)' }}>Target Model</span>
@@ -549,16 +551,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </label>
               </>
             )}
-          </div>
+          </CollapsibleSubPanel>
 
           {/* Endpoint & Sampling Send Values (each with Activate checkbox before sending) */}
-          <div
-            className="rounded-lg border p-3 space-y-2.5"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+          <CollapsibleSubPanel
+            titleText="Endpoint & Sampling Parameters"
+            title={
+              <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
+                Endpoint &amp; Sampling Parameters (Check to Send)
+              </span>
+            }
           >
-            <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
-              Endpoint & Sampling Parameters (Check to Send)
-            </div>
 
             <label className="block space-y-1">
               <span style={{ color: 'var(--text-muted)' }}>Endpoint Type</span>
@@ -900,17 +903,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <span>Random Order</span>
               </label>
             </div>
-          </div>
+          </CollapsibleSubPanel>
 
           {/* Custom Extra Params (+ Add Param) */}
-          <div
-            className="rounded-lg border p-3 space-y-2.5"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
+          <CollapsibleSubPanel
+            titleText="Custom Send Params"
+            title={
               <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
                 Custom Send Params ({extraParams.filter((p) => p.enabled).length}/{extraParams.length})
               </span>
+            }
+            headerRight={
               <button
                 type="button"
                 aria-label="+ Add Param"
@@ -925,7 +928,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <Plus className="w-3 h-3" />
                 <span>+ Add Param</span>
               </button>
-            </div>
+            }
+          >
 
             <div className="grid grid-cols-12 gap-1.5 items-center">
               <input
@@ -1039,17 +1043,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 ))}
               </div>
             )}
-          </div>
+          </CollapsibleSubPanel>
 
           {/* System Prompt & Target Override */}
-          <div
-            className="rounded-lg border p-3 space-y-2.5"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
+          <CollapsibleSubPanel
+            titleText="System Prompt Layer"
+            title={
               <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
                 System Prompt Layer
               </span>
+            }
+            headerRight={
               <label className="inline-flex items-center gap-1.5 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
                 <input
                   type="checkbox"
@@ -1061,7 +1065,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 />
                 <span>Active</span>
               </label>
-            </div>
+            }
+          >
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="block space-y-1">
@@ -1165,16 +1170,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 }}
               />
             </label>
-          </div>
+          </CollapsibleSubPanel>
 
           {/* Execution Mode & Attached Files */}
-          <div
-            className="rounded-lg border p-3 space-y-2.5"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+          <CollapsibleSubPanel
+            titleText="Pool & Attachments"
+            title={
+              <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
+                Pool &amp; Attachments
+              </span>
+            }
           >
-            <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
-              Pool & Attachments
-            </div>
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block space-y-1">
@@ -1279,7 +1285,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </div>
               )}
             </div>
-          </div>
+          </CollapsibleSubPanel>
 
           <CurlPreviewPanel
             targets={targets}

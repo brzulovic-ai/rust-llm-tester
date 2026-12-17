@@ -9,6 +9,7 @@ import type {
 } from '../types/benchmark';
 import { generateCurlPreview } from '../utils/curlGenerator';
 import type { HistoryMessageInput } from '../utils/executionEngine';
+import { CollapsibleSubPanel } from './CollapsibleSubPanel';
 
 interface CurlPreviewPanelProps {
   targets: TargetModel[];
@@ -91,14 +92,11 @@ export const CurlPreviewPanel: React.FC<CurlPreviewPanelProps> = ({
   };
 
   return (
-    <div
-      className="rounded-lg border p-3 space-y-2 text-xs"
-      style={{
-        borderColor: 'var(--border-subtle)',
-        backgroundColor: 'var(--bg-elevated)',
-      }}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <CollapsibleSubPanel
+      className="text-xs"
+      bodyClassName="space-y-2 pt-2"
+      titleText={title}
+      title={
         <span
           className="inline-flex items-center gap-1.5 font-semibold"
           style={{ color: 'var(--text-primary)' }}
@@ -106,7 +104,8 @@ export const CurlPreviewPanel: React.FC<CurlPreviewPanelProps> = ({
           <Terminal className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
           <span>{title}</span>
         </span>
-
+      }
+      headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <label
             className="inline-flex items-center gap-1 text-[11px] cursor-pointer"
@@ -136,8 +135,8 @@ export const CurlPreviewPanel: React.FC<CurlPreviewPanelProps> = ({
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
-      </div>
-
+      }
+    >
       {!selectedTargetId && targets.length > 1 && (
         <select
           aria-label="Preview cURL target model"
@@ -173,6 +172,6 @@ export const CurlPreviewPanel: React.FC<CurlPreviewPanelProps> = ({
       >
         {curlCommand}
       </pre>
-    </div>
+    </CollapsibleSubPanel>
   );
 };

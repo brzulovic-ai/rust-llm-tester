@@ -13,6 +13,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { CollapsibleSubPanel } from './CollapsibleSubPanel';
 import { CurlPreviewPanel } from './CurlPreviewPanel';
 import { ModelCatalogManager } from './ModelCatalogManager';
 import { PING_PROBE_PROMPT, PROMPT_SUITES, SYSTEM_PERSONAS, type PersonaCategory } from '../data/promptSuites';
@@ -343,46 +344,53 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
             </div>
 
             {/* System Prompt Layer */}
-            <div
-              className="rounded-lg border p-3 space-y-2.5"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-elevated)',
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer" style={{ color: 'var(--text-primary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={systemPrompt.enabled}
+            <CollapsibleSubPanel
+              titleText="System Prompt Layer"
+              title={
+                <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                  System Prompt Layer
+                </span>
+              }
+              headerRight={
+                <div className="flex items-center gap-2">
+                  <label
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer"
+                    style={{ color: 'var(--text-primary)' }}
+                    title="Enable or disable System Prompt Layer"
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label="Enable System Prompt Layer"
+                      checked={systemPrompt.enabled}
+                      onChange={(e) =>
+                        onSystemPromptChange({ ...systemPrompt, enabled: e.target.checked })
+                      }
+                      className="rounded"
+                    />
+                    <span>Active</span>
+                  </label>
+                  <select
+                    aria-label="System prompt targeting mode"
+                    value={systemPrompt.targetMode}
                     onChange={(e) =>
-                      onSystemPromptChange({ ...systemPrompt, enabled: e.target.checked })
+                      onSystemPromptChange({
+                        ...systemPrompt,
+                        targetMode: e.target.value as 'all' | 'specific',
+                      })
                     }
-                    className="rounded"
-                  />
-                  <span>System Prompt Layer</span>
-                </label>
-
-                <select
-                  aria-label="System prompt targeting mode"
-                  value={systemPrompt.targetMode}
-                  onChange={(e) =>
-                    onSystemPromptChange({
-                      ...systemPrompt,
-                      targetMode: e.target.value as 'all' | 'specific',
-                    })
-                  }
-                  className="px-2 py-1 rounded border text-[11px]"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <option value="all">All Models</option>
-                  <option value="specific">Specific Models</option>
-                </select>
-              </div>
+                    className="px-2 py-1 rounded border text-[11px]"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="all">All Models</option>
+                    <option value="specific">Specific Models</option>
+                  </select>
+                </div>
+              }
+            >
 
               {/* Persona Category Filter */}
               <div className="flex flex-wrap gap-1" role="group" aria-label="System persona category">
@@ -500,14 +508,19 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   )}
                 </>
               )}
-            </div>
+            </CollapsibleSubPanel>
 
             {/* Prompt Test Suites */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
-                <span>Prompt Test Suites</span>
-              </div>
+            <CollapsibleSubPanel
+              bodyClassName="space-y-2 pt-2.5"
+              titleText="Prompt Test Suites"
+              title={
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
+                  <span>Prompt Test Suites</span>
+                </span>
+              }
+            >
 
               <div
                 className="grid grid-cols-2 gap-1 p-1 rounded-lg border"
@@ -605,7 +618,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
+            </CollapsibleSubPanel>
           </div>
         )}
       </section>
@@ -630,13 +643,15 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
         {openSections.config && (
           <div className="px-4 pb-4 space-y-4">
             {/* Execution Engine Parameters */}
-            <div
-              className="rounded-lg border p-3 space-y-3"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+            <CollapsibleSubPanel
+              bodyClassName="space-y-3 pt-2.5"
+              titleText="Execution Engine"
+              title={
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Execution Engine
+                </span>
+              }
             >
-              <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                Execution Engine
-              </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -979,7 +994,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   <option value="google-search">Google Search Grounding</option>
                 </select>
               </label>
-            </div>
+            </CollapsibleSubPanel>
 
             <CurlPreviewPanel
               targets={targets}
@@ -993,19 +1008,21 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
             />
 
             {/* Endpoint File Handling & Management */}
-            <div
-              className="rounded-lg border p-3 space-y-2.5"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
+            <CollapsibleSubPanel
+              bodyClassName="space-y-2.5 pt-2.5"
+              titleText="Endpoint File Manager"
+              title={
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <Paperclip className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
                   <span>Endpoint File Manager</span>
                 </span>
+              }
+              headerRight={
                 <span className="text-[11px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
                   {matchedEndpointFiles.length} active
                 </span>
-              </div>
+              }
+            >
 
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
@@ -1227,7 +1244,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   })}
                 </div>
               )}
-            </div>
+            </CollapsibleSubPanel>
 
             {/* Filterable Model Catalog (800+ models) & Benchmark Target Models */}
             <ModelCatalogManager
@@ -1241,16 +1258,16 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
             />
 
             {/* Provider Endpoint Editor */}
-            <div
-              className="rounded-lg border p-3 space-y-3"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-            >
-              <div className="flex items-center justify-between">
+            <CollapsibleSubPanel
+              bodyClassName="space-y-3 pt-2.5"
+              titleText="Provider Endpoints"
+              title={
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <Server className="w-3.5 h-3.5" />
                   <span>Provider Endpoints</span>
                 </div>
-              </div>
+              }
+            >
 
               {/* Quick Add Presets */}
               <div className="flex flex-wrap gap-1">
@@ -1415,7 +1432,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   )}
                 </div>
               )}
-            </div>
+            </CollapsibleSubPanel>
           </div>
         )}
       </section>
@@ -1440,13 +1457,17 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
         {openSections.history && (
           <div className="px-4 pb-4 space-y-4">
             {/* Local History (last 50 runs) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <CollapsibleSubPanel
+              bodyClassName="space-y-2 pt-2.5"
+              titleText="Local Runs"
+              title={
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <Database className="w-3.5 h-3.5" />
                   <span>Local Runs ({history.length}/50)</span>
                 </span>
-                <div className="flex items-center gap-2">
+              }
+              headerRight={
+                <div className="flex items-center gap-2 text-xs">
                   {onImportJsonFile && (
                     <label
                       className="relative overflow-hidden inline-flex items-center gap-1 text-[11px] hover:underline cursor-pointer"
@@ -1478,7 +1499,8 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                     </button>
                   )}
                 </div>
-              </div>
+              }
+            >
 
               {history.length === 0 ? (
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -1520,18 +1542,20 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   ))}
                 </div>
               )}
-            </div>
+            </CollapsibleSubPanel>
 
             {/* Supabase Cloud Sync */}
-            <div
-              className="rounded-lg border p-3 space-y-2.5 text-xs"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-            >
-              <div className="flex items-center justify-between">
+            <CollapsibleSubPanel
+              className="text-xs"
+              bodyClassName="space-y-2.5 pt-2.5"
+              titleText="Supabase PostgreSQL Sync"
+              title={
                 <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <Cloud className="w-3.5 h-3.5" />
                   <span>Supabase PostgreSQL Sync</span>
                 </span>
+              }
+              headerRight={
                 <button
                   type="button"
                   onClick={() => {
@@ -1544,7 +1568,8 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                 >
                   {copiedSql ? 'SQL Copied' : 'Copy Table SQL'}
                 </button>
-              </div>
+              }
+            >
 
               <label className="block space-y-1">
                 <span style={{ color: 'var(--text-muted)' }}>Supabase Project URL</span>
@@ -1667,7 +1692,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   )}
                 </div>
               </div>
-            </div>
+            </CollapsibleSubPanel>
           </div>
         )}
       </section>
