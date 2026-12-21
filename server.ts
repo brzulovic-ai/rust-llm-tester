@@ -24,13 +24,78 @@ const __dirname = path.dirname(__filename);
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 
-const rawBasePath = (process.env.APP_BASE_PATH || '').trim().replace(/\/+$/, '');
-const APP_BASE_PATH =
-  rawBasePath && rawBasePath !== '/'
-    ? rawBasePath.startsWith('/')
-      ? rawBasePath
-      : `/${rawBasePath}`
-    : '';
+function normalizeBasePath(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed === '/') return '';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function detectBasePathFromDist(distIndexPath: string): string {
+  try {
+    if (!fs.existsSync(distIndexPath)) return '';
+    const html = fs.readFileSync(distIndexPath, 'utf8');
+    // Match Vite-emitted script/stylesheet asset URLs like /rust-llm-tester/assetsProjectA/index-xxx.js
+    const assetDirMatch = html.match(/(?:src|href)=["'](\/[^"'?#]+?)\/assets[^/"']*\/[^"']+["']/i);
+    if (assetDirMatch?.[1]) {
+      return normalizeBasePath(assetDirMatch[1]);
+    }
+    // Also match flat Vite builds (assetsDir: '') like /rust-llm-tester/index-DCTH8l4T.js
+    const flatEntryMatch = html.match(/(?:src|href)=["'](\/[^"'?#]+?)\/index-[^/"']+\.(?:js|mjs|css)["']/i);
+    if (flatEntryMatch?.[1]) {
+      return normalizeBasePath(flatEntryMatch[1]);
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return '';
+}
+
+function findAssetInDist(distPath: string, requestPath: string): string | null {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(requestPath);
+  } catch {
+    return null;
+  }
+  const cleanRel = decodedPath.replace(/^\/+/, '');
+  if (!cleanRel || cleanRel.includes('\0')) return null;
+
+  const distRoot = path.resolve(distPath);
+  const directCandidate = path.resolve(distRoot, cleanRel);
+  if (
+    directCandidate.startsWith(distRoot + path.sep) &&
+    fs.existsSync(directCandidate) &&
+    fs.statSync(directCandidate).isFile()
+  ) {
+    return path.relative(distRoot, directCandidate);
+  }
+
+  // Fallback for flattened asset requests (e.g. /rust-llm-tester/index-HASH.js when file lives in dist/assetsProjectA/)
+  const fileName = path.basename(cleanRel);
+  if (!fileName || fileName === '.' || fileName === '..') return null;
+  try {
+    const entries = fs.readdirSync(distRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith('assets')) continue;
+      const nestedCandidate = path.resolve(distRoot, entry.name, fileName);
+      if (
+        nestedCandidate.startsWith(distRoot + path.sep) &&
+        fs.existsSync(nestedCandidate) &&
+        fs.statSync(nestedCandidate).isFile()
+      ) {
+        return path.relative(distRoot, nestedCandidate);
+      }
+    }
+  } catch {
+    // Ignore directory read errors
+  }
+  return null;
+}
+
+const distPath = path.join(__dirname, 'dist');
+const distIndexPath = path.join(distPath, 'index.html');
+const envBasePath = normalizeBasePath(process.env.APP_BASE_PATH || process.env.VITE_BASE || '');
+const APP_BASE_PATH = envBasePath || detectBasePathFromDist(distIndexPath);
 
 const STATIC_EXT_RE = /\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|otf|json|xml|txt|wasm)$/i;
 
@@ -432,8 +497,6 @@ async function startServer() {
     res.status(404).json({ error: 'API route not found' });
   });
 
-  const distPath = path.join(__dirname, 'dist');
-  const distIndexPath = path.join(distPath, 'index.html');
   const publicPath = path.join(__dirname, 'public');
   const isCompiledServer = !__filename.endsWith('.ts');
   const shouldServeStatic =
@@ -465,9 +528,24 @@ async function startServer() {
       })
     );
 
-    // Do not serve index.html for missing static files (prevents text/html MIME errors)
+    // Resolve flattened asset paths inside dist/assets* and never fall back to index.html for missing static files
     app.get('*', (req: Request, res: Response) => {
       if (STATIC_EXT_RE.test(req.path)) {
+        const matchedRel = findAssetInDist(distPath, req.path);
+        if (matchedRel) {
+          const normalizedRel = matchedRel.replace(/\\/g, '/');
+          if (/^assets[^/]*\//.test(normalizedRel)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+          res.sendFile(matchedRel, { root: distPath }, (err) => {
+            if (err && !res.headersSent) {
+              res.status(404).type('text/plain').send('Not Found');
+            }
+          });
+          return;
+        }
         res.status(404).type('text/plain').send('Not Found');
         return;
       }
@@ -479,7 +557,11 @@ async function startServer() {
         return;
       }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(distIndexPath);
+      res.sendFile('index.html', { root: distPath }, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).type('text/plain').send('Not Found');
+        }
+      });
     });
   } else {
     const { createServer: createViteServer } = await import('vite');

@@ -1037,8 +1037,60 @@ var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var PORT = process.env.PORT || 3e3;
 var HOST = process.env.HOST || "0.0.0.0";
-var rawBasePath = (process.env.APP_BASE_PATH || "").trim().replace(/\/+$/, "");
-var APP_BASE_PATH = rawBasePath && rawBasePath !== "/" ? rawBasePath.startsWith("/") ? rawBasePath : `/${rawBasePath}` : "";
+function normalizeBasePath(raw) {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/") return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+function detectBasePathFromDist(distIndexPath2) {
+  try {
+    if (!fs.existsSync(distIndexPath2)) return "";
+    const html = fs.readFileSync(distIndexPath2, "utf8");
+    const assetDirMatch = html.match(/(?:src|href)=["'](\/[^"'?#]+?)\/assets[^/"']*\/[^"']+["']/i);
+    if (assetDirMatch?.[1]) {
+      return normalizeBasePath(assetDirMatch[1]);
+    }
+    const flatEntryMatch = html.match(/(?:src|href)=["'](\/[^"'?#]+?)\/index-[^/"']+\.(?:js|mjs|css)["']/i);
+    if (flatEntryMatch?.[1]) {
+      return normalizeBasePath(flatEntryMatch[1]);
+    }
+  } catch {
+  }
+  return "";
+}
+function findAssetInDist(distPath2, requestPath) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(requestPath);
+  } catch {
+    return null;
+  }
+  const cleanRel = decodedPath.replace(/^\/+/, "");
+  if (!cleanRel || cleanRel.includes("\0")) return null;
+  const distRoot = path.resolve(distPath2);
+  const directCandidate = path.resolve(distRoot, cleanRel);
+  if (directCandidate.startsWith(distRoot + path.sep) && fs.existsSync(directCandidate) && fs.statSync(directCandidate).isFile()) {
+    return path.relative(distRoot, directCandidate);
+  }
+  const fileName = path.basename(cleanRel);
+  if (!fileName || fileName === "." || fileName === "..") return null;
+  try {
+    const entries = fs.readdirSync(distRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith("assets")) continue;
+      const nestedCandidate = path.resolve(distRoot, entry.name, fileName);
+      if (nestedCandidate.startsWith(distRoot + path.sep) && fs.existsSync(nestedCandidate) && fs.statSync(nestedCandidate).isFile()) {
+        return path.relative(distRoot, nestedCandidate);
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+var distPath = path.join(__dirname, "dist");
+var distIndexPath = path.join(distPath, "index.html");
+var envBasePath = normalizeBasePath(process.env.APP_BASE_PATH || process.env.VITE_BASE || "");
+var APP_BASE_PATH = envBasePath || detectBasePathFromDist(distIndexPath);
 var STATIC_EXT_RE = /\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|otf|json|xml|txt|wasm)$/i;
 async function startServer() {
   const app = express();
@@ -1368,8 +1420,6 @@ async function startServer() {
   app.all("/api/*", (_req, res) => {
     res.status(404).json({ error: "API route not found" });
   });
-  const distPath = path.join(__dirname, "dist");
-  const distIndexPath = path.join(distPath, "index.html");
   const publicPath = path.join(__dirname, "public");
   const isCompiledServer = !__filename.endsWith(".ts");
   const shouldServeStatic = process.env.NODE_ENV === "production" || process.env.SERVE_STATIC === "true" || isCompiledServer && fs.existsSync(distIndexPath);
@@ -1395,6 +1445,21 @@ async function startServer() {
     );
     app.get("*", (req, res) => {
       if (STATIC_EXT_RE.test(req.path)) {
+        const matchedRel = findAssetInDist(distPath, req.path);
+        if (matchedRel) {
+          const normalizedRel = matchedRel.replace(/\\/g, "/");
+          if (/^assets[^/]*\//.test(normalizedRel)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=3600");
+          }
+          res.sendFile(matchedRel, { root: distPath }, (err) => {
+            if (err && !res.headersSent) {
+              res.status(404).type("text/plain").send("Not Found");
+            }
+          });
+          return;
+        }
         res.status(404).type("text/plain").send("Not Found");
         return;
       }
@@ -1403,7 +1468,11 @@ async function startServer() {
         return;
       }
       res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(distIndexPath);
+      res.sendFile("index.html", { root: distPath }, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).type("text/plain").send("Not Found");
+        }
+      });
     });
   } else {
     const { createServer: createViteServer } = await import("vite");

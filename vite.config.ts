@@ -4,9 +4,15 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 const project = process.env.PROJECT || 'ProjectA';
+const rawBase = (process.env.APP_BASE_PATH || process.env.VITE_BASE || '/').trim();
+const base =
+  !rawBase || rawBase === '/'
+    ? '/'
+    : `${rawBase.startsWith('/') ? rawBase : `/${rawBase}`}`.replace(/\/+$/, '') + '/';
 
 export default defineConfig(() => {
   return {
+    base,
     plugins: [react(), tailwindcss()],
     build: {
       outDir: 'dist',
