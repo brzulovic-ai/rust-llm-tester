@@ -14,6 +14,7 @@ export const THEME_STORAGE_KEY = 'llm_workbench_theme_v1';
 export const SUPABASE_STORAGE_KEY = 'llm_workbench_supabase_v1';
 export const ENDPOINT_FILES_STORAGE_KEY = 'llm_workbench_endpoint_files_v1';
 export const FONT_SIZE_STORAGE_KEY = 'llm_workbench_font_size_v1';
+export const INVERT_STORAGE_KEY = 'llm_workbench_invert_v1';
 
 export const DEFAULT_FONT_SIZE = 16;
 export const MIN_FONT_SIZE = 9;
@@ -274,6 +275,22 @@ export function saveFontSize(fontSize: number, storage: Storage = window.localSt
   try {
     const clamped = Math.min(Math.max(Math.round(fontSize), MIN_FONT_SIZE), MAX_FONT_SIZE);
     storage.setItem(FONT_SIZE_STORAGE_KEY, String(clamped));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadInvert(storage: Storage = window.localStorage): boolean {
+  try {
+    return storage.getItem(INVERT_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveInvert(inverted: boolean, storage: Storage = window.localStorage): void {
+  try {
+    storage.setItem(INVERT_STORAGE_KEY, inverted ? 'true' : 'false');
   } catch {
     // Ignore
   }

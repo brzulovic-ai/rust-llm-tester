@@ -162,3 +162,12 @@
     scroll-behavior: auto !important;
   }
 }
+
+html[data-invert="true"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+html[data-invert="true"] img,
+html[data-invert="true"] video {
+  filter: invert(1) hue-rotate(180deg);
+}

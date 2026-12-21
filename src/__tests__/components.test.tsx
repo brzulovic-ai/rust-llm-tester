@@ -90,6 +90,15 @@ describe('Workbench UI Components', () => {
       fireEvent.change(selector, { target: { value: theme } });
       expect(document.documentElement.getAttribute('data-theme')).toBe(theme);
     }
+
+    const invertBtn = screen.getByRole('button', { name: 'Toggle CSS invert' });
+    expect(invertBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(invertBtn);
+    expect(invertBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(document.documentElement.getAttribute('data-invert')).toBe('true');
+    fireEvent.click(invertBtn);
+    expect(invertBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(document.documentElement.getAttribute('data-invert')).toBeNull();
   });
 
   it('toggles Configuration accordion and displays Execution Engine and Prompt Test Suites', () => {

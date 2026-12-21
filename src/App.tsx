@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Contrast,
   Download,
   FileJson,
   Menu,
@@ -51,6 +52,7 @@ import {
   loadEndpointFiles,
   loadFontSize,
   loadHistory,
+  loadInvert,
   loadProviders,
   loadSupabaseConfig,
   loadTargets,
@@ -59,6 +61,7 @@ import {
   MIN_FONT_SIZE,
   saveEndpointFiles,
   saveFontSize,
+  saveInvert,
   saveProviders,
   saveRunToHistory,
   saveSupabaseConfig,
@@ -83,6 +86,7 @@ const THEME_OPTIONS: Array<{ id: ThemeId; label: string }> = [
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeId>(() => loadTheme());
+  const [inverted, setInverted] = useState<boolean>(() => loadInvert());
   const [fontSize, setFontSize] = useState<number>(() => loadFontSize());
   const [activeView, setActiveView] = useState<WorkspaceView>('cards');
   const [sidebarWidth, setSidebarWidth] = useState<number>(360);
@@ -178,6 +182,17 @@ export default function App() {
     }
     saveTheme(theme);
   }, [theme]);
+
+  // Sync CSS invert state to documentElement
+  useEffect(() => {
+    const root = document.documentElement;
+    if (inverted) {
+      root.setAttribute('data-invert', 'true');
+    } else {
+      root.removeAttribute('data-invert');
+    }
+    saveInvert(inverted);
+  }, [inverted]);
 
   // Sync root font size to documentElement
   useEffect(() => {
@@ -1219,6 +1234,23 @@ export default function App() {
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                aria-label="Toggle CSS invert"
+                aria-pressed={inverted}
+                title="Invert colors (CSS filter)"
+                onClick={() => setInverted((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                style={{
+                  borderColor: inverted ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  backgroundColor: inverted ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                  color: inverted ? 'var(--accent-primary)' : 'var(--text-primary)',
+                }}
+              >
+                <Contrast className="w-3.5 h-3.5" />
+                <span>Invert</span>
+              </button>
 
               <div
                 className="inline-flex items-center rounded-md border overflow-hidden shrink-0"
