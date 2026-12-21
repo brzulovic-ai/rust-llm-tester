@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-const project = process.env.PROJECT || 'ProjectA';
+const project = process.env.PROJECT || 'rust-llm-tester';
 const rawBase = (process.env.APP_BASE_PATH || process.env.VITE_BASE || '/').trim();
 const base =
   !rawBase || rawBase === '/'
