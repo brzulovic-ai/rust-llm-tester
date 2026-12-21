@@ -1,5 +1,6 @@
 // server.ts
 import express from "express";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
@@ -1036,8 +1037,21 @@ var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var PORT = process.env.PORT || 3e3;
 var HOST = process.env.HOST || "0.0.0.0";
+var rawBasePath = (process.env.APP_BASE_PATH || "").trim().replace(/\/+$/, "");
+var APP_BASE_PATH = rawBasePath && rawBasePath !== "/" ? rawBasePath.startsWith("/") ? rawBasePath : `/${rawBasePath}` : "";
+var STATIC_EXT_RE = /\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|otf|json|xml|txt|wasm)$/i;
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
+  if (APP_BASE_PATH) {
+    app.use((req, _res, next) => {
+      if (req.url === APP_BASE_PATH || req.url.startsWith(`${APP_BASE_PATH}/`) || req.url.startsWith(`${APP_BASE_PATH}?`)) {
+        req.url = req.url.slice(APP_BASE_PATH.length) || "/";
+        if (!req.url.startsWith("/")) req.url = `/${req.url}`;
+      }
+      next();
+    });
+  }
   app.use(express.json({ limit: "50mb" }));
   app.get("/api/health", (_req, res) => {
     const statuses = getAllProviderEnvStatuses();
@@ -1351,11 +1365,45 @@ async function startServer() {
       });
     }
   });
-  if (process.env.NODE_ENV === "production") {
-    const distPath = path.join(__dirname, "dist");
-    app.use(express.static(distPath));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+  app.all("/api/*", (_req, res) => {
+    res.status(404).json({ error: "API route not found" });
+  });
+  const distPath = path.join(__dirname, "dist");
+  const distIndexPath = path.join(distPath, "index.html");
+  const publicPath = path.join(__dirname, "public");
+  const isCompiledServer = !__filename.endsWith(".ts");
+  const shouldServeStatic = process.env.NODE_ENV === "production" || process.env.SERVE_STATIC === "true" || isCompiledServer && fs.existsSync(distIndexPath);
+  if (shouldServeStatic) {
+    if (fs.existsSync(publicPath)) {
+      app.use(express.static(publicPath, { index: false, maxAge: "1h", etag: true }));
+    }
+    app.use(
+      express.static(distPath, {
+        index: false,
+        etag: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, "/");
+          if (/\/assets[^/]*\//.test(normalized)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else if (normalized.endsWith("/index.html")) {
+            res.setHeader("Cache-Control", "no-cache");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=3600");
+          }
+        }
+      })
+    );
+    app.get("*", (req, res) => {
+      if (STATIC_EXT_RE.test(req.path)) {
+        res.status(404).type("text/plain").send("Not Found");
+        return;
+      }
+      if (!fs.existsSync(distIndexPath)) {
+        res.status(503).type("text/plain").send('Frontend build not found. Run "npm run build" (or "npm run build:cpanel").');
+        return;
+      }
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(distIndexPath);
     });
   } else {
     const { createServer: createViteServer } = await import("vite");
@@ -1365,7 +1413,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   }
-  app.set("trust proxy", 1);
   const parsedPort = Number(PORT);
   if (Number.isNaN(parsedPort)) {
     app.listen(PORT, () => {
