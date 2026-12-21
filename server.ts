@@ -20,7 +20,8 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
 
 interface ProxyChatBody extends ProviderChatRequest {
   providerKind?: string;
@@ -417,9 +418,18 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LLM Benchmark Workbench listening on http://localhost:${PORT}`);
-  });
+  app.set('trust proxy', 1);
+
+  const parsedPort = Number(PORT);
+  if (Number.isNaN(parsedPort)) {
+    app.listen(PORT, () => {
+      console.log(`LLM Benchmark Workbench listening on socket ${PORT}`);
+    });
+  } else {
+    app.listen(parsedPort, HOST, () => {
+      console.log(`LLM Benchmark Workbench listening on http://${HOST}:${parsedPort}`);
+    });
+  }
 }
 
 startServer();
