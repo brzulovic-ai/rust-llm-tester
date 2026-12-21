@@ -16,10 +16,16 @@ function defaultEnvVarForProvider(kind: ProviderEndpoint['kind']): string {
   switch (kind) {
     case 'openai':
       return 'OPENAI_API_KEY';
+    case 'anthropic':
+      return 'ANTHROPIC_API_KEY';
     case 'groq':
       return 'GROQ_API_KEY';
     case 'litellm':
       return 'LITELLM_API_KEY';
+    case 'ollama':
+      return 'OLLAMA_API_KEY';
+    case 'lmstudio':
+      return 'LMSTUDIO_API_KEY';
     case 'vllm':
       return 'VLLM_API_KEY';
     case 'gemini-builtin':

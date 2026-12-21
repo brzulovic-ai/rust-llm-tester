@@ -8,6 +8,7 @@ import {
   FileText,
   Paperclip,
   Plus,
+  RefreshCw,
   Server,
   Sparkles,
   Trash2,
@@ -16,6 +17,7 @@ import {
 import { CollapsibleSubPanel } from './CollapsibleSubPanel';
 import { CurlPreviewPanel } from './CurlPreviewPanel';
 import { ModelCatalogManager } from './ModelCatalogManager';
+import { ProviderEnvBadge, ProviderEnvBanner } from './ProviderEnvBadge';
 import { PING_PROBE_PROMPT, PROMPT_SUITES, SYSTEM_PERSONAS, type PersonaCategory } from '../data/promptSuites';
 import type {
   BenchmarkRunRecord,
@@ -24,6 +26,7 @@ import type {
   EndpointType,
   ExecutionConfig,
   ProviderEndpoint,
+  ProviderEnvStatus,
   ProviderKind,
   SupabaseConfig,
   SyncLogEntry,
@@ -61,6 +64,8 @@ interface SidebarAccordionProps {
   onEndpointFilesChange: (next: EndpointFileAttachment[]) => void;
   providers: ProviderEndpoint[];
   onProvidersChange: (next: ProviderEndpoint[]) => void;
+  providerEnvStatuses?: Record<string, ProviderEnvStatus>;
+  onRefreshProviderEnv?: () => void;
   targets: TargetModel[];
   onTargetsChange: (next: TargetModel[]) => void;
   history: BenchmarkRunRecord[];
@@ -84,6 +89,7 @@ const PROVIDER_TEMPLATES: Array<{ kind: ProviderKind; label: string; baseUrl: st
   { kind: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', directBrowser: false, defaultModel: 'llama-3.3-70b-versatile' },
   { kind: 'litellm', label: 'LiteLLM', baseUrl: 'http://localhost:4100/v1', directBrowser: false, defaultModel: 'gpt-4o-mini' },
   { kind: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', directBrowser: false, defaultModel: 'gpt-4o-mini' },
+  { kind: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1', directBrowser: false, defaultModel: 'claude-sonnet-4-20250514' },
   { kind: 'custom', label: 'Custom', baseUrl: 'https://api.example.com/v1', directBrowser: false, defaultModel: 'custom-model' },
 ];
 
@@ -100,6 +106,8 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
   onEndpointFilesChange,
   providers,
   onProvidersChange,
+  providerEnvStatuses = {},
+  onRefreshProviderEnv,
   targets,
   onTargetsChange,
   history,
@@ -166,7 +174,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
           headers,
         });
       } else {
-        res = await fetch('/api/proxy/models', {
+        res = await fetch(`/api/providers/${encodeURIComponent(activeProvider.kind)}/models`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1244,6 +1252,29 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   <span>Provider Endpoints</span>
                 </div>
               }
+              headerRight={
+                <div className="flex items-center gap-1.5">
+                  {activeProvider && (
+                    <ProviderEnvBadge status={providerEnvStatuses[activeProvider.kind]} compact />
+                  )}
+                  {onRefreshProviderEnv && (
+                    <button
+                      type="button"
+                      onClick={onRefreshProviderEnv}
+                      aria-label="Refresh provider .env status"
+                      title="Refresh server .env provider status"
+                      className="p-1 rounded border cursor-pointer"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              }
             >
 
               {/* Quick Add Presets */}
@@ -1280,15 +1311,24 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                   color: 'var(--text-primary)',
                 }}
               >
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.kind})
-                  </option>
-                ))}
+                {providers.map((p) => {
+                  const env = providerEnvStatuses[p.kind];
+                  return (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.kind}){env?.configured ? ' · .env' : ''}
+                    </option>
+                  );
+                })}
               </select>
 
               {activeProvider && (
                 <div className="space-y-2.5 text-xs">
+                  <ProviderEnvBanner
+                    status={providerEnvStatuses[activeProvider.kind]}
+                    currentBaseUrl={activeProvider.baseUrl}
+                    onApplyEnvUrl={(url) => updateActiveProvider({ baseUrl: url })}
+                  />
+
                   {activeProvider.kind !== 'gemini-builtin' ? (
                     <>
                       <label className="block space-y-1">
@@ -1312,7 +1352,11 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                           type="password"
                           value={activeProvider.apiKey}
                           onChange={(e) => updateActiveProvider({ apiKey: e.target.value })}
-                          placeholder="sk-... or leave blank for Ollama"
+                          placeholder={
+                            providerEnvStatuses[activeProvider.kind]?.apiKeyConfigured
+                              ? `Using .env (${providerEnvStatuses[activeProvider.kind]?.envKeyVar})`
+                              : 'sk-... or leave blank for Ollama'
+                          }
                           className="w-full px-2 py-1.5 rounded border font-mono text-[11px]"
                           style={{
                             borderColor: 'var(--border-subtle)',

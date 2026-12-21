@@ -93,6 +93,26 @@ export const DEFAULT_PROVIDERS: ProviderEndpoint[] = [
     directBrowser: false,
     models: ['meta-llama/Llama-3.1-8B-Instruct'],
   },
+  {
+    id: 'provider-openai',
+    name: 'OpenAI',
+    kind: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    customHeaders: {},
+    directBrowser: false,
+    models: ['gpt-4o-mini', 'gpt-4o'],
+  },
+  {
+    id: 'provider-anthropic',
+    name: 'Anthropic Claude',
+    kind: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    apiKey: '',
+    customHeaders: {},
+    directBrowser: false,
+    models: ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
+  },
 ];
 
 export const DEFAULT_TARGETS: TargetModel[] = [

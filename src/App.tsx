@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { CapabilityGraphView } from './components/CapabilityGraphView';
 import { ChatView } from './components/ChatView';
+import { ConfigurationTabView } from './components/ConfigurationTabView';
 import { DiffCompareView } from './components/DiffCompareView';
 import { ResultCard } from './components/ResultCard';
 import { RustTuiModal } from './components/RustTuiModal';
@@ -27,6 +28,7 @@ import type {
   ExecutionConfig,
   ModelRunResult,
   ProviderEndpoint,
+  ProviderEnvStatus,
   SupabaseConfig,
   SyncLogEntry,
   SystemPromptConfig,
@@ -137,11 +139,33 @@ export default function App() {
   const [chatInput, setChatInput] = useState<string>('');
   const [chatRunning, setChatRunning] = useState<boolean>(false);
   const [chatLastResult, setChatLastResult] = useState<ModelRunResult | null>(null);
+  const [providerEnvStatuses, setProviderEnvStatuses] = useState<Record<string, ProviderEnvStatus>>({});
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatAbortControllerRef = useRef<AbortController | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const isResizingRef = useRef<boolean>(false);
+
+  const refreshProviderEnvStatuses = useCallback(async () => {
+    try {
+      const res = await fetch('/api/providers/status');
+      if (!res.ok) return;
+      const data = (await res.json()) as { providers?: ProviderEnvStatus[] };
+      if (Array.isArray(data.providers)) {
+        const map: Record<string, ProviderEnvStatus> = {};
+        for (const item of data.providers) {
+          map[item.kind] = item;
+        }
+        setProviderEnvStatuses(map);
+      }
+    } catch {
+      // Ignore network errors in offline/test environments
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshProviderEnvStatuses();
+  }, [refreshProviderEnvStatuses]);
 
   // Sync theme to documentElement
   useEffect(() => {
@@ -836,6 +860,7 @@ export default function App() {
               { id: 'compare', label: 'Diff Compare' },
               { id: 'graph', label: 'Capability Graph' },
               { id: 'chat', label: 'Chat' },
+              { id: 'config', label: 'Configuration' },
             ] as Array<{ id: WorkspaceView; label: string }>
           ).map((nav) => {
             const active = activeView === nav.id;
@@ -937,6 +962,10 @@ export default function App() {
             onEndpointFilesChange={setEndpointFiles}
             providers={providers}
             onProvidersChange={setProviders}
+            providerEnvStatuses={providerEnvStatuses}
+            onRefreshProviderEnv={() => {
+              void refreshProviderEnvStatuses();
+            }}
             targets={targets}
             onTargetsChange={setTargets}
             history={history}
@@ -1333,6 +1362,7 @@ export default function App() {
                 onTargetsChange={setTargets}
                 providers={providers}
                 onProvidersChange={setProviders}
+                providerEnvStatuses={providerEnvStatuses}
                 executionConfig={executionConfig}
                 onExecutionConfigChange={setExecutionConfig}
                 systemPrompt={systemPrompt}
@@ -1354,6 +1384,62 @@ export default function App() {
                 }}
                 onAbort={handleAbortChat}
                 onResetChat={handleResetChat}
+              />
+            )}
+
+            {activeView === 'config' && (
+              <ConfigurationTabView
+                prompt={prompt}
+                onPromptChange={(val) => {
+                  setPrompt(val);
+                  setSuiteName(undefined);
+                }}
+                selectedSuiteName={suiteName}
+                onSelectSuitePrompt={(pText, title, sLabel, recWebSearch) => {
+                  setPrompt(pText);
+                  setRunTitle(title);
+                  setSuiteName(sLabel);
+                  if (recWebSearch && (executionConfig.webSearch ?? 'none') === 'none') {
+                    setExecutionConfig((prev) => ({
+                      ...prev,
+                      webSearch: recWebSearch,
+                      activeParams: {
+                        ...(prev.activeParams ?? {}),
+                        webSearch: true,
+                      },
+                    }));
+                  }
+                }}
+                onOpenChatFromPrompt={openChatFromPrompt}
+                systemPrompt={systemPrompt}
+                onSystemPromptChange={setSystemPrompt}
+                executionConfig={executionConfig}
+                onExecutionConfigChange={setExecutionConfig}
+                endpointFiles={endpointFiles}
+                onEndpointFilesChange={setEndpointFiles}
+                providers={providers}
+                onProvidersChange={setProviders}
+                providerEnvStatuses={providerEnvStatuses}
+                onRefreshProviderEnv={() => {
+                  void refreshProviderEnvStatuses();
+                }}
+                targets={targets}
+                onTargetsChange={setTargets}
+                history={history}
+                onLoadHistoryRun={handleLoadHistoryRun}
+                onImportJsonFile={handleImportJsonFile}
+                onDeleteHistoryRun={(id) => setHistory(deleteRunFromHistory(id))}
+                onClearHistory={() => {
+                  clearHistory();
+                  setHistory([]);
+                }}
+                supabaseConfig={supabaseConfig}
+                onSupabaseConfigChange={setSupabaseConfig}
+                syncLogs={syncLogs}
+                onTestSupabase={handleTestSupabase}
+                onPushSupabase={handlePushSupabase}
+                onPullSupabase={handlePullSupabase}
+                isSyncing={isSyncing}
               />
             )}
           </div>

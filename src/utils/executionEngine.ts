@@ -442,7 +442,7 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
         };
         fetchBodyPayload = JSON.stringify(mutableJsonPayload);
       } else {
-        fetchTargetUrl = '/api/proxy/chat';
+        fetchTargetUrl = `/api/providers/${encodeURIComponent(provider.kind)}/chat`;
         mutableJsonPayload = {
           baseUrl: provider.baseUrl,
           apiKey: provider.apiKey,

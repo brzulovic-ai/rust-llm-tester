@@ -1,6 +1,6 @@
 export type ThemeId = 'light' | 'dark' | 'sepia-light' | 'sepia-dark' | 'greenish-sepia';
 
-export type WorkspaceView = 'cards' | 'waterfall' | 'compare' | 'graph' | 'chat';
+export type WorkspaceView = 'cards' | 'waterfall' | 'compare' | 'graph' | 'chat' | 'config';
 
 export interface ChatTurnMessage {
   id: string;
@@ -14,12 +14,29 @@ export interface ChatTurnMessage {
 export type ProviderKind =
   | 'gemini-builtin'
   | 'openai'
+  | 'anthropic'
   | 'ollama'
   | 'vllm'
   | 'lmstudio'
   | 'groq'
   | 'litellm'
   | 'custom';
+
+export interface ProviderEnvStatus {
+  kind: ProviderKind;
+  clientClass: string;
+  label: string;
+  envKeyVar: string;
+  envUrlVar?: string;
+  extraEnvVars?: string[];
+  configured: boolean;
+  apiKeyConfigured: boolean;
+  baseUrlConfigured: boolean;
+  baseUrl: string;
+  baseUrlSource: 'env' | 'default';
+  requiresApiKey: boolean;
+  notes: string;
+}
 
 export interface ProviderEndpoint {
   id: string;

@@ -24,6 +24,7 @@ import type {
   ExecutionConfig,
   ModelRunResult,
   ProviderEndpoint,
+  ProviderEnvStatus,
   SendParamActivation,
   SystemPromptConfig,
   TargetModel,
@@ -35,12 +36,14 @@ import { classifyResultStatus, formatMs } from '../utils/metrics';
 import { CollapsibleSubPanel } from './CollapsibleSubPanel';
 import { CurlPreviewPanel } from './CurlPreviewPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { ProviderEnvBadge } from './ProviderEnvBadge';
 
 interface ChatViewProps {
   targets: TargetModel[];
   onTargetsChange: (next: TargetModel[]) => void;
   providers: ProviderEndpoint[];
   onProvidersChange: (next: ProviderEndpoint[]) => void;
+  providerEnvStatuses?: Record<string, ProviderEnvStatus>;
   executionConfig: ExecutionConfig;
   onExecutionConfigChange: (next: ExecutionConfig) => void;
   systemPrompt: SystemPromptConfig;
@@ -85,6 +88,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onTargetsChange,
   providers,
   onProvidersChange,
+  providerEnvStatuses = {},
   executionConfig,
   onExecutionConfigChange,
   systemPrompt,
@@ -477,14 +481,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </label>
 
                 <div className="space-y-1">
-                  <span style={{ color: 'var(--text-muted)' }}>API Key</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--text-muted)' }}>API Key</span>
+                    <ProviderEnvBadge status={providerEnvStatuses[activeProvider.kind]} compact />
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <input
                       type={showApiKey ? 'text' : 'password'}
                       aria-label="Chat provider API key"
                       value={activeProvider.apiKey}
                       disabled={activeProvider.kind === 'gemini-builtin'}
-                      placeholder={activeProvider.kind === 'gemini-builtin' ? 'Server GEMINI_API_KEY' : 'sk-...'}
+                      placeholder={
+                        activeProvider.kind === 'gemini-builtin'
+                          ? 'Server GEMINI_API_KEY'
+                          : providerEnvStatuses[activeProvider.kind]?.apiKeyConfigured
+                          ? `Using .env (${providerEnvStatuses[activeProvider.kind]?.envKeyVar})`
+                          : 'sk-...'
+                      }
                       onChange={(e) => updateProvider({ apiKey: e.target.value })}
                       className="flex-1 px-2 py-1.5 rounded border text-xs font-mono disabled:opacity-50"
                       style={{

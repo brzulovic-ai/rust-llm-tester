@@ -1119,6 +1119,12 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     const sentRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
     let callIdx = 0;
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/providers/status')) {
+        return new Response(JSON.stringify({ providers: [], timestamp: Date.now() }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       const parsedBody =
         init?.body && typeof init.body === 'string'
           ? (JSON.parse(init.body) as Record<string, unknown>)
@@ -1244,14 +1250,15 @@ describe('Extended Coverage Suite (50+ Target)', () => {
       onResultUpdate: () => {},
     });
 
-    expect(sentRequests[0].url).toContain('/api/gemini/chat');
-    expect(sentRequests[0].body.webSearch).toBe('high');
+    const poolRequests = sentRequests.filter((r) => !r.url.includes('/api/providers/status'));
+    expect(poolRequests[0].url).toContain('/api/gemini/chat');
+    expect(poolRequests[0].body.webSearch).toBe('high');
 
     // First directBrowser call carries web_search_options, 400 retry strips it
-    expect(sentRequests[1].url).toContain('/chat/completions');
-    expect(sentRequests[1].body.web_search_options).toEqual({ search_context_size: 'high' });
-    expect(sentRequests[2].url).toContain('/chat/completions');
-    expect(sentRequests[2].body.web_search_options).toBeUndefined();
+    expect(poolRequests[1].url).toContain('/chat/completions');
+    expect(poolRequests[1].body.web_search_options).toEqual({ search_context_size: 'high' });
+    expect(poolRequests[2].url).toContain('/chat/completions');
+    expect(poolRequests[2].body.web_search_options).toBeUndefined();
 
     // Responses endpoint attaches web_search_preview tool
     await runExecutionPool({
@@ -1295,8 +1302,9 @@ describe('Extended Coverage Suite (50+ Target)', () => {
       onResultUpdate: () => {},
     });
 
-    expect(sentRequests[3].url).toContain('/responses');
-    expect(sentRequests[3].body.tools).toEqual([{ type: 'web_search_preview', search_context_size: 'medium' }]);
+    const finalPoolRequests = sentRequests.filter((r) => !r.url.includes('/api/providers/status'));
+    expect(finalPoolRequests[3].url).toContain('/responses');
+    expect(finalPoolRequests[3].body.tools).toEqual([{ type: 'web_search_preview', search_context_size: 'medium' }]);
 
     vi.unstubAllGlobals();
   });

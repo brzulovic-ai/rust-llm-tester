@@ -161,6 +161,32 @@ export function generateCurlPreview(options: CurlPreviewOptions): string {
     return lines.join(' \\\n');
   }
 
+  if (provider.kind === 'anthropic' && endpointType === 'chat-completions') {
+    const base = provider.baseUrl.trim().replace(/\/+$/, '') || 'https://api.anthropic.com/v1';
+    const url = `${base}/messages`;
+    const anthropicPayload: Record<string, unknown> = {
+      model: target.modelName,
+      max_tokens: useMaxTokens && executionConfig.maxTokens > 0 ? executionConfig.maxTokens : 2048,
+      stream: useStream,
+      ...(appliedSystemPrompt ? { system: appliedSystemPrompt } : {}),
+      messages: messages
+        .filter((m) => m.role !== 'system')
+        .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
+      ...(!disallowSampling && useTemperature ? { temperature: executionConfig.temperature } : {}),
+      ...(!disallowSampling && useTopP ? { top_p: executionConfig.topP } : {}),
+      ...resolvedExtraParams,
+    };
+    const keyVal = maskApiKey ? '$ANTHROPIC_API_KEY' : provider.apiKey || '$ANTHROPIC_API_KEY';
+    const lines = [
+      `curl -X POST ${shellSingleQuote(url)}`,
+      `  -H 'Content-Type: application/json'`,
+      `  -H 'anthropic-version: 2023-06-01'`,
+      `  -H ${shellSingleQuote(`x-api-key: ${keyVal}`)}`,
+      `  -d ${shellSingleQuote(JSON.stringify(anthropicPayload, null, 2))}`,
+    ];
+    return lines.join(' \\\n');
+  }
+
   const resolvedUrl = resolveEndpointUrl(
     provider.baseUrl,
     endpointType,

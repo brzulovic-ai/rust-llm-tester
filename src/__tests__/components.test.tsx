@@ -65,7 +65,10 @@ describe('Workbench UI Components', () => {
     render(<App />);
     expect(screen.getByText('BenchForge')).toBeInTheDocument();
 
-    const configBtn = screen.getByRole('button', { name: /^Configuration$/i });
+    const sidebar = screen.getByRole('complementary');
+    const configBtn = Array.from(sidebar.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Configuration'
+    );
     const historyBtn = screen.getByRole('button', { name: /History & Cloud Sync/i });
 
     expect(configBtn).toHaveAttribute('aria-expanded', 'true');
@@ -91,7 +94,10 @@ describe('Workbench UI Components', () => {
 
   it('toggles Configuration accordion and displays Execution Engine and Prompt Test Suites', () => {
     render(<App />);
-    const configBtn = screen.getByRole('button', { name: /^Configuration$/i });
+    const sidebar = screen.getByRole('complementary');
+    const configBtn = Array.from(sidebar.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Configuration'
+    )!;
     expect(configBtn).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(configBtn);
     expect(configBtn).toHaveAttribute('aria-expanded', 'false');
