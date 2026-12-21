@@ -1248,7 +1248,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
               {endpointFiles.length === 0 ? (
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  No files attached. Upload files in Configuration & Models if needed.
+                  No files attached. Upload files in Configuration if needed.
                 </p>
               ) : (
                 <div className="space-y-1 max-h-28 overflow-y-auto">

@@ -363,7 +363,7 @@ export async function executeSingleTarget(params: RunTargetParams): Promise<Mode
       ...currentResult,
       status: 'error',
       error: `Endpoint ${endpointType === 'audio-transcriptions' ? '/v1/audio/transcriptions' : '/v1/audio/translations'} requires an attached audio file.`,
-      advice: 'Upload or attach an audio file scoped to this endpoint in Configuration & Models -> Endpoint File Manager.',
+      advice: 'Upload or attach an audio file scoped to this endpoint in Configuration -> Endpoint File Manager.',
       timing,
     };
     onUpdate(missingFileResult);

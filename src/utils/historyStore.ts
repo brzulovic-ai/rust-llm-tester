@@ -16,7 +16,7 @@ export const ENDPOINT_FILES_STORAGE_KEY = 'llm_workbench_endpoint_files_v1';
 export const FONT_SIZE_STORAGE_KEY = 'llm_workbench_font_size_v1';
 
 export const DEFAULT_FONT_SIZE = 16;
-export const MIN_FONT_SIZE = 12;
+export const MIN_FONT_SIZE = 9;
 export const MAX_FONT_SIZE = 22;
 
 export const MAX_HISTORY_RUNS = 50;

@@ -551,7 +551,6 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Daily Assistant' }));
     expect(screen.getByDisplayValue(/everyday assistant/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Configuration & Models/i }));
     const workerInput = screen.getByLabelText('Concurrent workers count') as HTMLInputElement;
     expect(workerInput.max).toBe('100');
     fireEvent.change(workerInput, { target: { value: '100' } });
@@ -752,8 +751,7 @@ describe('Extended Coverage Suite (50+ Target)', () => {
 
     render(<App />);
 
-    // Toggle Random checkbox in Configuration & Models
-    fireEvent.click(screen.getByRole('button', { name: /Configuration & Models/i }));
+    // Toggle Random checkbox in Configuration
     const randomCheckbox = screen.getByLabelText('Randomize model order') as HTMLInputElement;
     expect(randomCheckbox.checked).toBe(false);
     fireEvent.click(randomCheckbox);
@@ -996,7 +994,8 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     // Enter from Waterfall opens Chat with selected row
     const waterfallBtn = screen.getByRole('button', { name: 'Waterfall' });
     fireEvent.click(waterfallBtn);
-    const waterfallRow = screen.getByText('gemini-4-hydrogen').closest('tr');
+    const mainArea = screen.getByRole('main');
+    const waterfallRow = within(mainArea).getByText('gemini-4-hydrogen').closest('tr');
     expect(waterfallRow).toBeTruthy();
     if (waterfallRow) {
       fireEvent.keyDown(waterfallRow, { key: 'Enter' });
@@ -1005,7 +1004,7 @@ describe('Extended Coverage Suite (50+ Target)', () => {
 
     // Verify ResultCard Enter shortcut as well
     fireEvent.click(screen.getByRole('button', { name: 'Responses' }));
-    const firstCard = screen.getByText('gemini-4-hydrogen').closest('article');
+    const firstCard = within(mainArea).getByText('gemini-4-hydrogen').closest('article');
     expect(firstCard).toBeTruthy();
     if (firstCard) {
       fireEvent.keyDown(firstCard, { key: 'Enter' });
@@ -1173,7 +1172,6 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     expect(toolbarImportInput.closest('label')).toHaveTextContent(/Import JSON/i);
 
     // Sidebar Web Search selector defaults to none and updates cleanly
-    fireEvent.click(screen.getByText('Configuration & Models'));
     const sidebarWebSearch = screen.getByLabelText('Web search mode') as HTMLSelectElement;
     expect(sidebarWebSearch.value).toBe('none');
     fireEvent.change(sidebarWebSearch, { target: { value: 'high' } });
@@ -1317,7 +1315,6 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     const promptInput = screen.getByPlaceholderText(/Enter a prompt or pick a benchmark/i) as HTMLTextAreaElement;
     expect(promptInput.value).toMatch(/Federal Funds target rate/i);
 
-    fireEvent.click(screen.getByText('Configuration & Models'));
     const sidebarWebSearch = screen.getByLabelText('Web search mode') as HTMLSelectElement;
     expect(sidebarWebSearch.value).toBe('auto');
   });
@@ -1389,7 +1386,6 @@ describe('Extended Coverage Suite (50+ Target)', () => {
     expect(unmaskedCurl).toContain('X-Custom-Token: tok-abc');
 
     render(<App />);
-    fireEvent.click(screen.getByText('Configuration & Models'));
     const sidebarPreview = screen.getByTestId('live-curl-preview');
     expect(sidebarPreview.textContent).toContain('curl -X POST');
     fireEvent.change(screen.getByLabelText('Web search mode'), { target: { value: 'high' } });
@@ -1490,7 +1486,6 @@ describe('Extended Coverage Suite (50+ Target)', () => {
 
   it('hides and shows sub-div panels like Execution Engine and Endpoint File Manager on header double-click', () => {
     render(<App />);
-    fireEvent.click(screen.getByText('Configuration & Models'));
 
     // Execution Engine is open initially
     const execTitle = screen.getByText('Execution Engine');

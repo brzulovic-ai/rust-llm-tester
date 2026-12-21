@@ -61,17 +61,21 @@ const mockResults: ModelRunResult[] = [
 ];
 
 describe('Workbench UI Components', () => {
-  it('renders App with Prompt & Test Suites expanded and Configuration & History collapsed by default', () => {
+  it('renders App with Configuration expanded and History collapsed by default', () => {
     render(<App />);
     expect(screen.getByText('BenchForge')).toBeInTheDocument();
 
-    const promptBtn = screen.getByRole('button', { name: /Prompt & Test Suites/i });
-    const configBtn = screen.getByRole('button', { name: /Configuration & Models/i });
+    const configBtn = screen.getByRole('button', { name: /^Configuration$/i });
     const historyBtn = screen.getByRole('button', { name: /History & Cloud Sync/i });
 
-    expect(promptBtn).toHaveAttribute('aria-expanded', 'true');
-    expect(configBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(configBtn).toHaveAttribute('aria-expanded', 'true');
     expect(historyBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /Prompt & Test Suites/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Configuration & Models/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Prompt Test Suites')).toBeInTheDocument();
+    expect(screen.getByText('Execution Engine')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run Benchmark' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop benchmark' })).toBeDisabled();
   });
 
   it('switches between all 5 themes cleanly and updates document data-theme', () => {
@@ -85,9 +89,13 @@ describe('Workbench UI Components', () => {
     }
   });
 
-  it('expands Configuration accordion and toggles execution mode', () => {
+  it('toggles Configuration accordion and displays Execution Engine and Prompt Test Suites', () => {
     render(<App />);
-    const configBtn = screen.getByRole('button', { name: /Configuration & Models/i });
+    const configBtn = screen.getByRole('button', { name: /^Configuration$/i });
+    expect(configBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(configBtn);
+    expect(configBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Execution Engine')).not.toBeInTheDocument();
     fireEvent.click(configBtn);
     expect(configBtn).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('Execution Engine')).toBeInTheDocument();

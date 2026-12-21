@@ -430,14 +430,21 @@ export default function App() {
     [runTitle, prompt, suiteName, systemPrompt, executionConfig, supabaseConfig]
   );
 
-  const handleRunBenchmark = async () => {
+  const handleStopRun = () => {
     if (isRunning) {
       abortControllerRef.current?.abort('cancelled');
+      abortControllerRef.current = null;
       setIsRunning(false);
-      return;
     }
+    if (chatRunning) {
+      chatAbortControllerRef.current?.abort('cancelled');
+      chatAbortControllerRef.current = null;
+      setChatRunning(false);
+    }
+  };
 
-    if (!canStartRun) return;
+  const handleRunBenchmark = async () => {
+    if (isRunning || !canStartRun) return;
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -457,8 +464,10 @@ export default function App() {
       },
     });
 
-    setIsRunning(false);
-    abortControllerRef.current = null;
+    if (abortControllerRef.current === controller) {
+      setIsRunning(false);
+      abortControllerRef.current = null;
+    }
     await persistCompletedRun(finalResults);
   };
 
@@ -510,8 +519,10 @@ export default function App() {
       },
     });
 
-    setIsRunning(false);
-    abortControllerRef.current = null;
+    if (abortControllerRef.current === controller) {
+      setIsRunning(false);
+      abortControllerRef.current = null;
+    }
   };
 
   const handleSendChatTurn = async () => {
@@ -845,20 +856,37 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: 1 Primary CTA */}
-        <div className="shrink-0">
+        {/* Zone 3: Run & Stop CTAs */}
+        <div className="shrink-0 flex items-center gap-2">
           <button
             type="button"
             onClick={handleRunBenchmark}
-            disabled={!isRunning && !canStartRun}
+            disabled={isRunning || !canStartRun}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
             style={{
-              backgroundColor: isRunning ? 'var(--status-error)' : 'var(--accent-primary)',
-              color: isRunning ? '#ffffff' : 'var(--accent-contrast)',
+              backgroundColor: 'var(--accent-primary)',
+              color: 'var(--accent-contrast)',
             }}
           >
-            {isRunning ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isRunning ? 'Stop Run' : 'Run Benchmark'}</span>
+            <Play className="w-3.5 h-3.5" />
+            <span>Run Benchmark</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleStopRun}
+            disabled={!isRunning && !chatRunning}
+            aria-label="Stop benchmark"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            style={{
+              backgroundColor:
+                isRunning || chatRunning ? 'var(--status-error)' : 'var(--bg-elevated)',
+              borderColor:
+                isRunning || chatRunning ? 'var(--status-error)' : 'var(--border-subtle)',
+              color: isRunning || chatRunning ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            <Square className="w-3.5 h-3.5" />
+            <span>Stop</span>
           </button>
         </div>
       </header>
@@ -1255,7 +1283,7 @@ export default function App() {
                     color: 'var(--text-muted)',
                   }}
                 >
-                  Enable one or more target models in Configuration & Models to start benchmarking.
+                  Enable one or more target models in Configuration to start benchmarking.
                 </div>
               ) : (
                 <div

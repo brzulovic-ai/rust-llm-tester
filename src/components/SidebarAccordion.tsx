@@ -40,7 +40,7 @@ import {
 } from '../utils/endpointUtils';
 import { SUPABASE_TABLE_SQL } from '../utils/supabaseSync';
 
-export type AccordionSectionId = 'prompt' | 'config' | 'history';
+export type AccordionSectionId = 'config' | 'history';
 
 interface SidebarAccordionProps {
   prompt: string;
@@ -115,10 +115,9 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
   onPullSupabase,
   isSyncing,
 }) => {
-  // PRD 3.5: Configuration and History collapsed by default, Prompt active by default
+  // Configuration is expanded by default, History collapsed by default
   const [openSections, setOpenSections] = useState<Record<AccordionSectionId, boolean>>({
-    prompt: true,
-    config: false,
+    config: true,
     history: false,
   });
 
@@ -257,24 +256,24 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
 
   return (
     <div className="h-full flex flex-col divide-y overflow-y-auto" style={{ borderColor: 'var(--border-subtle)' }}>
-      {/* SECTION 1: PROMPT & SUITES (Open by default) */}
+      {/* SECTION 1: CONFIGURATION (Open by default; includes Prompt & Test Suites, Execution, Models & Providers) */}
       <section style={{ borderColor: 'var(--border-subtle)' }}>
         <button
           type="button"
-          onClick={() => toggleSection('prompt')}
-          aria-expanded={openSections.prompt}
+          onClick={() => toggleSection('config')}
+          aria-expanded={openSections.config}
           className="w-full px-4 py-3 flex items-center justify-between text-left text-sm font-semibold font-display cursor-pointer transition-colors"
           style={{ color: 'var(--text-primary)' }}
         >
-          <span>Prompt & Test Suites</span>
-          {openSections.prompt ? (
+          <span>Configuration</span>
+          {openSections.config ? (
             <ChevronDown className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
           ) : (
             <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
           )}
         </button>
 
-        {openSections.prompt && (
+        {openSections.config && (
           <div className="px-4 pb-4 space-y-4">
             {/* Prompt Input */}
             <div className="space-y-1.5">
@@ -619,29 +618,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
                 ))}
               </div>
             </CollapsibleSubPanel>
-          </div>
-        )}
-      </section>
 
-      {/* SECTION 2: CONFIGURATION (Collapsed by default) */}
-      <section style={{ borderColor: 'var(--border-subtle)' }}>
-        <button
-          type="button"
-          onClick={() => toggleSection('config')}
-          aria-expanded={openSections.config}
-          className="w-full px-4 py-3 flex items-center justify-between text-left text-sm font-semibold font-display cursor-pointer transition-colors"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          <span>Configuration & Models</span>
-          {openSections.config ? (
-            <ChevronDown className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
-          ) : (
-            <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
-          )}
-        </button>
-
-        {openSections.config && (
-          <div className="px-4 pb-4 space-y-4">
             {/* Execution Engine Parameters */}
             <CollapsibleSubPanel
               bodyClassName="space-y-3 pt-2.5"
@@ -1437,7 +1414,7 @@ export const SidebarAccordion: React.FC<SidebarAccordionProps> = ({
         )}
       </section>
 
-      {/* SECTION 3: HISTORY & SUPABASE CLOUD SYNC (Collapsed by default) */}
+      {/* SECTION 2: HISTORY & SUPABASE CLOUD SYNC (Collapsed by default) */}
       <section style={{ borderColor: 'var(--border-subtle)' }}>
         <button
           type="button"
